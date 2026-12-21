@@ -215,7 +215,7 @@ export function createLocalApi(
       if (db.query("SELECT id FROM runs WHERE id = ?").get(runId)) return respond({ error: "runId already exists" }, 409);
       const userMessage = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
       const userText = extractText(userMessage?.content).trim();
-      if (!userText) return respond({ error: "A non-empty user message is required." }, 400);
+      if (!userText) return respond({ error: "A non-empty user message is required." }, 400);\n      if (userText.length > 20_000) return respond({ error: "User messages are limited to 20000 characters." }, 413);\n      if (runId.length > 128) return respond({ error: "runId is limited to 128 characters." }, 400);
 
       const now = new Date().toISOString();
       const userMessageId = crypto.randomUUID();
