@@ -95,3 +95,28 @@ Until the local backend exists and passes the gates above, this fork is **not** 
 ## Known validation constraint
 
 The previous work could not run PowerShell, Docker, the Windows runtime, or the model from this execution environment. All new backend code must be validated in CI and on the target Windows 11 machine before calling it working.
+
+
+## Progress update — first vertical slice committed
+
+The first standalone local chat vertical slice now exists under `local-backend/`:
+
+- `local-backend/server.ts`: loopback-only Bun API, SQLite persistence, local OpenAI-compatible streaming and saved-memory context injection.
+- `local-backend/index.html`: minimal local chat page served by that API.
+- `local-backend/server.test.ts`: focused tests for the page, health, persistence, memory injection, streaming and duplicate run IDs.
+- `scripts/start-local-backend.ps1`: Windows launcher that reads the separate `.env.local` settings.
+- `.env.local.example`: local model/database settings; `.env.local` and `.local-data/` are ignored by Git.
+- Root scripts: `bun run local:backend` and `bun run local:backend:test`.
+
+This is not yet the existing OpenBot UI, nor full feature parity. The current server image, existing app API contract, Bot/tool/computer/approval/artifact features, user authentication, automatic memory lifecycle, vector retrieval and tool execution are not replaced. Do not remove the existing Intelligence-backed deployment until those components are migrated and tested.
+
+### Validation status
+
+The source and focused test suite have been committed, but this execution environment has no Bun or PowerShell runtime, and no local model endpoint. Therefore the tests, TypeScript checks, Windows launcher, and live model inference have **not** been executed here. The first Windows validation must run:
+
+```powershell
+bun run local:backend:test
+.\scripts\start-local-backend.ps1
+```
+
+Then open `http://127.0.0.1:3210/`, create a conversation, save a memory, restart the backend, and confirm the conversation and memory persist and the local model recalls the saved fact.
