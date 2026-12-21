@@ -187,7 +187,7 @@ export function createLocalApi(
       const threadId = decodeURIComponent(messagesMatch[1]);
       const exists = db.query("SELECT id FROM threads WHERE id = ?").get(threadId);
       if (!exists) return respond({ error: "Thread not found" }, 404);
-      return respond(db.query("SELECT id,role,content,created_at AS createdAt FROM messages WHERE thread_id = ? ORDER BY created_at,id").all(threadId));
+      return respond(db.query("SELECT id,role,content,created_at AS createdAt FROM messages WHERE thread_id = ? ORDER BY rowid").all(threadId));
     }
 
     const memoryMatch = path.match(/^\/api\/local\/v1\/threads\/([^/]+)\/memories$/);
@@ -226,7 +226,7 @@ export function createLocalApi(
         .run(userMessageId, threadId, runId, "user", userText, now);
       db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId);
 
-      const history = db.query("SELECT role,content FROM messages WHERE thread_id = ? ORDER BY created_at DESC LIMIT 20")
+      const history = db.query("SELECT role,content FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT 20")
         .all(threadId).reverse() as ChatMessage[];
       const memories = findMemories(db, userText);
       const system = [
