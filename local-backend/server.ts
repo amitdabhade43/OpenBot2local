@@ -62,7 +62,9 @@ function json(data: unknown, status = 200) {
 }
 
 function event(type: string, fields: Record<string, unknown> = {}) {
-  return `data: ${JSON.stringify({ type, ...fields })}\n\n`;
+  return `data: ${JSON.stringify({ type, ...fields })}
+
+`;
 }
 
 function extractText(value: unknown): string {
@@ -114,7 +116,8 @@ async function* modelDeltas(
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
+      const lines = buffer.split("
+");
       buffer = lines.pop() ?? "";
       for (const raw of lines) {
         const line = raw.trim();
@@ -159,7 +162,11 @@ export function createLocalApi(
       return new Response(result.body, { status: result.status, headers });
     };
 
-    if (path === "/" && request.method === "GET") {\n      return new Response(Bun.file(new URL("./index.html", import.meta.url)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });\n    }\n\n    if (path === "/health" && request.method === "GET") {
+    if (path === "/" && request.method === "GET") {
+      return new Response(Bun.file(new URL("./index.html", import.meta.url)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+
+    if (path === "/health" && request.method === "GET") {
       return respond({ status: "ok", service: "openbot-local-backend", model: config.modelName });
     }
 
@@ -224,8 +231,12 @@ export function createLocalApi(
       const system = [
         "You are the assistant inside a self-hosted OpenBot installation.",
         "Answer helpfully and accurately. If you are uncertain, say so. Never claim to have executed a tool or changed a system unless a tool result confirms it.",
-        memories.length ? "Relevant user-approved local memories:\n" + memories.map((memory) => "- " + memory.content).join("\n") : "",
-      ].filter(Boolean).join("\n\n");
+        memories.length ? "Relevant user-approved local memories:
+" + memories.map((memory) => "- " + memory.content).join("
+") : "",
+      ].filter(Boolean).join("
+
+");
       const messages: ChatMessage[] = [{ role: "system", content: system }, ...history];
 
       const stream = new ReadableStream<Uint8Array>({
