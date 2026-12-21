@@ -20,7 +20,7 @@ const DEFAULT_CONFIG: LocalConfig = {
 export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-data/openbot-local.sqlite") {
   if (path !== ":memory:") {
     const directory = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
-    if (directory) Bun.spawnSync(["mkdir", "-p", directory]);
+    if (directory) mkdirSync(directory, { recursive: true });
   }
   const db = new Database(path, { create: true, strict: true });
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
