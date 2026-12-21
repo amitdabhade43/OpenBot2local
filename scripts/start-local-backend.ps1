@@ -28,7 +28,7 @@ Get-Content $envFile | ForEach-Object {
 $baseUrl = $env:LOCAL_LLM_BASE_URL
 if (-not $baseUrl) { $baseUrl = "http://127.0.0.1:52072/v1" }
 $model = $env:LOCAL_LLM_MODEL
-if (-not $model) { $model = "local-coder" }
+if (-not $model) { $model = "phi-4" }
 
 if (-not $SkipModelCheck) {
     try {
