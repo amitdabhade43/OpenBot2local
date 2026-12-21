@@ -45,7 +45,7 @@ describe("OpenBot local backend", () => {
     }));
     expect(created.status).toBe(201);
     const thread = await created.json() as { id: string };
-    const saved = await handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/memories\`, {
+    const saved = await handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/memories`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: "The preferred project model is local-coder." }),
@@ -71,12 +71,12 @@ describe("OpenBot local backend", () => {
     const { handler, db } = setup(mockFetch);
     const created = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
     const thread = await created.json() as { id: string };
-    await handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/memories\`, {
+    await handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/memories`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: "My preferred model is local-coder." }),
     }));
-    const response = await handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/runs\`, {
+    const response = await handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -103,7 +103,7 @@ describe("OpenBot local backend", () => {
     const { handler } = setup(async () => new Response("data: [DONE]\n\n"));
     const created = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
     const thread = await created.json() as { id: string };
-    const send = () => handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/runs\`, {
+    const send = () => handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ runId: "same-run", messages: [{ role: "user", content: "Hi" }] }),
