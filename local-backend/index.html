@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenBot · Local</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,Segoe UI,system-ui,sans-serif;background:#10131a;color:#edf1f7}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;grid-template-columns:260px 1fr}
+aside{background:#171c26;border-right:1px solid #2a3240;padding:22px;display:flex;flex-direction:column;gap:14px}
+.brand{font-size:19px;font-weight:700;letter-spacing:.2px}.sub{font-size:12px;color:#98a5b8}
+button{border:1px solid #394456;border-radius:9px;padding:10px 12px;background:#242d3b;color:#eef3fa;cursor:pointer}
+button:hover{background:#303c4e}.primary{background:#3169c7;border-color:#3169c7}.primary:hover{background:#3e7be0}
+#threads{display:flex;flex-direction:column;gap:6px;overflow:auto}.thread{width:100%;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+main{display:flex;flex-direction:column;min-width:0;height:100vh}.top{padding:18px 26px;border-bottom:1px solid #252d39;display:flex;justify-content:space-between;align-items:center}
+#messages{flex:1;overflow:auto;padding:28px max(22px,calc((100% - 850px)/2));display:flex;flex-direction:column;gap:18px}
+.msg{max-width:850px;width:100%;margin:0 auto;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}.role{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#91a0b4;margin-bottom:5px}.assistant{background:#1a2230;border:1px solid #2c3747;padding:16px 18px;border-radius:13px}.user{background:#1d3558;border:1px solid #315582;padding:14px 18px;border-radius:13px}
+.composer{padding:16px 22px 22px;border-top:1px solid #252d39}.compose-inner{max-width:850px;margin:auto;display:flex;gap:10px}.compose-inner textarea{flex:1;resize:vertical;min-height:54px;max-height:180px;border:1px solid #3b4658;border-radius:10px;background:#171e29;color:#f5f7fb;padding:14px;font:inherit}.actions{max-width:850px;margin:9px auto 0;display:flex;justify-content:space-between;align-items:center}.status{font-size:12px;color:#9aa8ba}.small{font-size:12px;color:#a9b5c6}.empty{margin:auto;text-align:center;color:#9aa8ba}.empty h1{font-size:25px;color:#edf1f7}.memory{display:flex;gap:8px;margin-top:auto}.memory input{width:100%;min-width:0;background:#111720;border:1px solid #394456;border-radius:8px;color:#fff;padding:9px}
+@media(max-width:700px){body{grid-template-columns:1fr}aside{display:none}main{height:100dvh}.top{padding:14px}.composer{padding:12px}.compose-inner{flex-direction:column}#messages{padding:18px}}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">OpenBot <span style="color:#76a8ff">Local</span></div>
+  <div class="sub">Private local chat · no Intelligence service</div>
+  <button class="primary" id="newThread">+ New conversation</button>
+  <div class="sub">CONVERSATIONS</div>
+  <div id="threads"></div>
+  <div class="memory">
+    <input id="memoryText" placeholder="Save a memory…" aria-label="Memory text">
+    <button id="saveMemory" title="Save memory">Save</button>
+  </div>
+  <div class="small">Memories are saved only when you explicitly add them.</div>
+</aside>
+<main>
+  <div class="top"><div><strong id="title">New conversation</strong><div class="sub">Local model · persistent history</div></div><div class="status" id="status">Checking backend…</div></div>
+  <div id="messages"><div class="empty"><h1>Your local assistant</h1><p>Ask a question. Your conversation stays on this machine.</p></div></div>
+  <div class="composer">
+    <div class="compose-inner"><textarea id="prompt" placeholder="Message your local assistant… (Enter to send, Shift+Enter for newline)"></textarea><button class="primary" id="send">Send</button></div>
+    <div class="actions"><span class="small">The model runs at your configured local endpoint.</span><span class="status" id="runStatus"></span></div>
+  </div>
+</main>
+<script>
+const api="/api/local/v1";
+let threadId=null, busy=false;
+const $=id=>document.getElementById(id);
+function node(tag,cls,text){const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el}
+function addMessage(role,text=""){const wrap=node("div","msg "+(role==="user"?"user":"assistant"));wrap.append(node("div","role",role));const body=node("div","body",text);wrap.append(body);$("messages").append(wrap);$("messages").scrollTop=$("messages").scrollHeight;return body}
+async function refreshThreads(){const r=await fetch(api+"/threads");if(!r.ok)return;const rows=await r.json();$("threads").replaceChildren();for(const row of rows){const b=node("button","thread",row.title);b.onclick=()=>openThread(row.id,row.title);$("threads").append(b)}}
+async function openThread(id,title){threadId=id;$("title").textContent=title;const r=await fetch(api+"/threads/"+encodeURIComponent(id)+"/messages");const rows=await r.json();$("messages").replaceChildren();for(const m of rows){const body=addMessage(m.role);body.textContent=m.content}if(!rows.length)$("messages").append(node("div","empty","Start a new conversation."))}
+async function newThread(){const r=await fetch(api+"/threads",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});const row=await r.json();await openThread(row.id,row.title);await refreshThreads();$("prompt").focus()}
+async function send(){if(busy)return;const text=$("prompt").value.trim();if(!text)return;if(!threadId)await newThread();busy=true;$("send").disabled=true;$("runStatus").textContent="Thinking…";$("messages").querySelector(".empty")?.remove();addMessage("user",text);$("prompt").value="";const assistant=addMessage("assistant");const messageId=crypto.randomUUID(),runId=crypto.randomUUID();try{const response=await fetch(api+"/threads/"+encodeURIComponent(threadId)+"/runs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({runId,messages:[{id:crypto.randomUUID(),role:"user",content:text}]})});if(!response.ok)throw new Error(await response.text());const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="";while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const lines=buffer.split("\n");buffer=lines.pop()||"";for(const line of lines){if(!line.startsWith("data:"))continue;const raw=line.slice(5).trim();if(!raw)continue;const event=JSON.parse(raw);if(event.type==="TEXT_MESSAGE_CONTENT")assistant.textContent+=event.delta;if(event.type==="RUN_ERROR")throw new Error(event.message);$("messages").scrollTop=$("messages").scrollHeight}}$("runStatus").textContent="Complete";await refreshThreads()}catch(error){assistant.textContent+=(assistant.textContent?"\n\n":"")+"Error: "+(error?.message||String(error));$("runStatus").textContent="Failed"}finally{busy=false;$("send").disabled=false;$("prompt").focus()}}
+$("send").onclick=send;$("newThread").onclick=newThread;$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});$("saveMemory").onclick=async()=>{const content=$("memoryText").value.trim();if(!content)return;if(!threadId)await newThread();const r=await fetch(api+"/threads/"+encodeURIComponent(threadId)+"/memories",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({content})});if(!r.ok){alert(await r.text());return}$("memoryText").value="";$("status").textContent="Memory saved locally"};
+fetch("/health").then(r=>r.json()).then(x=>$("status").textContent="Online · "+x.model).catch(()=>$("status").textContent="Backend unavailable");refreshThreads();
+</script>
+</body>
+</html>
