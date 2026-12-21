@@ -1,0 +1,42 @@
+name: Local backend validation
+
+on:
+  push:
+    branches:
+      - feature/fully-local-backend
+    paths:
+      - "local-backend/**"
+      - "scripts/start-local-backend.ps1"
+      - ".env.local.example"
+      - "package.json"
+      - ".github/workflows/local-backend.yml"
+  pull_request:
+    paths:
+      - "local-backend/**"
+      - "scripts/start-local-backend.ps1"
+      - ".env.local.example"
+      - "package.json"
+      - ".github/workflows/local-backend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Bun local-backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - name: Run local backend tests
+        run: bun test local-backend/server.test.ts
