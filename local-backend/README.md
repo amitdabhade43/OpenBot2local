@@ -10,7 +10,7 @@ This is the first source-available backend component for the fully local edition
 - Relevant saved memories are added to the model's system context.
 - Binds to loopback by default; no remote listener or cloud dependency.
 
-This is a **vertical slice**, not yet a replacement for the complete OpenBot API server. The existing OpenBot web UI still uses the published server/API contract. Do not expect the existing full UI, Bot management, computer, MCP, approvals, artifacts or team features to work against this service yet. Those are subsequent migration tasks.
+A small standalone local chat page is served at `http://127.0.0.1:3210/`. This proves the local persistence, memory and streaming path end to end without the existing application server. It is not yet the full OpenBot UI or a replacement for the complete OpenBot API server. Bot management, computer, MCP, approvals, artifacts, multi-user/team features and integration with the existing app remain subsequent migration tasks.
 
 ## Requirements
 
@@ -80,7 +80,7 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | POST | `/api/local/v1/threads/{id}/memories` | Explicitly save a memory |
 | POST | `/api/local/v1/threads/{id}/runs` | Run local model and stream events |
 
-## Security and current limitations
+## Tests\n\nRun the focused tests with:\n\n```powershell\nbun run local:backend:test\n```\n\nThe tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming and duplicate run protection.\n\n## Security and current limitations
 
 - Single-user local mode only. There is no login or multi-user boundary yet.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
