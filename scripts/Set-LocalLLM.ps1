@@ -23,15 +23,15 @@ function Set-EnvValue {
 
     $pattern = "^\s*(?:#\s*)?" + [regex]::Escape($Name) + "\s*=.*$"
     $replacement = "$Name=$Value"
-    $matches = @()
+    $matchIndexes = @()
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        if ($Lines[$i] -match $pattern) { $matches += $i }
+        if ($Lines[$i] -match $pattern) { $matchIndexes += $i }
     }
 
-    if ($matches.Count -gt 0) {
-        $Lines[$matches[0]] = $replacement
-        for ($j = $matches.Count - 1; $j -ge 1; $j--) {
-            $Lines.RemoveAt($matches[$j])
+    if ($matchIndexes.Count -gt 0) {
+        $Lines[$matchIndexes[0]] = $replacement
+        for ($j = $matchIndexes.Count - 1; $j -ge 1; $j--) {
+            $Lines.RemoveAt($matchIndexes[$j])
         }
     } else {
         $Lines.Add($replacement)
