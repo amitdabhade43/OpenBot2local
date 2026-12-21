@@ -12,7 +12,7 @@ type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 const DEFAULT_CONFIG: LocalConfig = {
   modelBaseUrl: process.env.LOCAL_LLM_BASE_URL ?? "http://127.0.0.1:52072/v1",
-  modelName: process.env.LOCAL_LLM_MODEL ?? "local-coder",
+  modelName: process.env.LOCAL_LLM_MODEL ?? "phi-4",
   apiKey: process.env.LOCAL_LLM_API_KEY ?? "local-only",
   requestTimeoutMs: Number(process.env.LOCAL_LLM_TIMEOUT_MS ?? 120_000),
 };
