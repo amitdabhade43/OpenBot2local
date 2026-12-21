@@ -34,7 +34,9 @@
     "diagram": "bun scripts/architecture-diagram.ts",
     "setup:composio": "bun scripts/setup-composio.ts",
     "composio:smoke": "bash scripts/composio-smoke.sh",
-    "mock:knowledge": "bun scripts/mock-knowledge-mcp.ts"
+    "mock:knowledge": "bun scripts/mock-knowledge-mcp.ts",
+    "local:backend": "bun run local-backend/server.ts",
+    "local:backend:test": "bun test local-backend/server.test.ts"
   },
   "devDependencies": {
     "@actions/expressions": "0.3.62",
