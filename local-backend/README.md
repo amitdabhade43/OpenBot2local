@@ -27,12 +27,12 @@ LOCAL_BACKEND_HOST=127.0.0.1
 LOCAL_BACKEND_PORT=3210
 LOCAL_DB_PATH=./.local-data/openbot-local.sqlite
 LOCAL_LLM_BASE_URL=http://127.0.0.1:52072/v1
-LOCAL_LLM_MODEL=local-coder
+LOCAL_LLM_MODEL=phi-4
 LOCAL_LLM_API_KEY=local-only
 LOCAL_LLM_TIMEOUT_MS=120000
 ```
 
-For Ollama, for example, use `http://127.0.0.1:11434/v1` and the exact model name shown by `ollama list`. The API key can be a placeholder if the local server does not validate it.
+Use the exact model ID returned by `GET http://127.0.0.1:52072/v1/models`; Foundry Local's installed model ID may differ from the friendly model name. For Ollama, use `http://127.0.0.1:11434/v1` and the exact model name shown by `ollama list`. If using your LAN LiteLLM gateway, set `LOCAL_LLM_BASE_URL` to its `/v1` URL and `LOCAL_LLM_MODEL` to the configured alias. The API key can be a placeholder if the local server does not validate it.
 
 ## Start on Windows
 
