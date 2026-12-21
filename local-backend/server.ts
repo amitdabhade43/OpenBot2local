@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
 
 type LocalConfig = {
   modelBaseUrl: string;
