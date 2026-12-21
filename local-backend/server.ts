@@ -98,7 +98,7 @@ async function* modelDeltas(
       Authorization: `Bearer ${config.apiKey}`,
     },
     body: JSON.stringify({ model: config.modelName, messages, stream: true }),
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)]),
   });
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 1000);
