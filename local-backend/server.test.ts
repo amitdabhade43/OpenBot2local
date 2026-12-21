@@ -92,7 +92,7 @@ describe("OpenBot local backend", () => {
     expect(stream).toContain("from local model.");
     expect(stream).toContain('"type":"RUN_FINISHED"');
     expect(submittedMessages[0].content).toContain("local-coder");
-    const stored = db.query("SELECT role,content FROM messages ORDER BY created_at,id").all();
+    const stored = db.query("SELECT role,content FROM messages ORDER BY rowid").all();
     expect(stored).toEqual([
       { role: "user", content: "What model do I prefer?" },
       { role: "assistant", content: "Hello from local model." },
