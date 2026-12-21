@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createLocalApi, openLocalDatabase } from "./server";
 
-const databases = [];
+const databases: ReturnType<typeof openLocalDatabase>[] = [];
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
 });
@@ -21,7 +21,7 @@ function setup(fetcher = fetch) {
 }
 
 describe("OpenBot local backend", () => {
-  it("reports health without contacting a cloud service", async () => {
+  it("serves the standalone local chat page", async () => {\n    const { handler } = setup();\n    const response = await handler(new Request("http://localhost/"));\n    expect(response.status).toBe(200);\n    expect(response.headers.get("Content-Type")).toContain("text/html");\n    expect(await response.text()).toContain("Your local assistant");\n  });\n\n  it("reports health without contacting a cloud service", async () => {
     const { handler } = setup();
     const response = await handler(new Request("http://localhost/health"));
     expect(response.status).toBe(200);
@@ -49,7 +49,7 @@ describe("OpenBot local backend", () => {
   });
 
   it("streams a local model answer and stores both sides of the conversation", async () => {
-    const mockFetch: typeof fetch = async () => new Response(
+    let submittedMessages: { role: string; content: string }[] = [];\n    const mockFetch: typeof fetch = async (_input, init) => {\n      const payload = JSON.parse(String(init?.body));\n      submittedMessages = payload.messages;\n      return new Response(
       'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n' +
       'data: {"choices":[{"delta":{"content":"from local model."}}]}\n\n' +
       "data: [DONE]\n\n",
@@ -72,7 +72,7 @@ describe("OpenBot local backend", () => {
     expect(stream).toContain('"type":"TEXT_MESSAGE_CONTENT","messageId"');
     expect(stream).toContain("Hello ");
     expect(stream).toContain("from local model.");
-    expect(stream).toContain('"type":"RUN_FINISHED"');
+    expect(stream).toContain('"type":"RUN_FINISHED"');\n    expect(submittedMessages[0].content).toContain("local-coder");
     const stored = db.query("SELECT role,content FROM messages ORDER BY created_at,id").all();
     expect(stored).toEqual([
       { role: "user", content: "Say hello." },
