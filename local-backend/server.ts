@@ -159,7 +159,7 @@ export function createLocalApi(
       return new Response(result.body, { status: result.status, headers });
     };
 
-    if (path === "/health" && request.method === "GET") {
+    if (path === "/" && request.method === "GET") {\n      return new Response(Bun.file(new URL("./index.html", import.meta.url)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });\n    }\n\n    if (path === "/health" && request.method === "GET") {
       return respond({ status: "ok", service: "openbot-local-backend", model: config.modelName });
     }
 
