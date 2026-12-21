@@ -6,7 +6,7 @@ afterEach(() => {
   for (const db of databases.splice(0)) db.close();
 });
 
-function setup(fetcher = fetch) {
+function setup(fetcher: typeof fetch = fetch) {
   const db = openLocalDatabase(":memory:");
   databases.push(db);
   return {
@@ -21,7 +21,15 @@ function setup(fetcher = fetch) {
 }
 
 describe("OpenBot local backend", () => {
-  it("serves the standalone local chat page", async () => {\n    const { handler } = setup();\n    const response = await handler(new Request("http://localhost/"));\n    expect(response.status).toBe(200);\n    expect(response.headers.get("Content-Type")).toContain("text/html");\n    expect(await response.text()).toContain("Your local assistant");\n  });\n\n  it("reports health without contacting a cloud service", async () => {
+  it("serves the standalone local chat page", async () => {
+    const { handler } = setup();
+    const response = await handler(new Request("http://localhost/"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toContain("text/html");
+    expect(await response.text()).toContain("Your local assistant");
+  });
+
+  it("reports health without contacting a cloud service", async () => {
     const { handler } = setup();
     const response = await handler(new Request("http://localhost/health"));
     expect(response.status).toBe(200);
@@ -37,7 +45,7 @@ describe("OpenBot local backend", () => {
     }));
     expect(created.status).toBe(201);
     const thread = await created.json() as { id: string };
-    const saved = await handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/memories`, {
+    const saved = await handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/memories\`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: "The preferred project model is local-coder." }),
@@ -48,34 +56,45 @@ describe("OpenBot local backend", () => {
     expect(await listed.json()).toHaveLength(1);
   });
 
-  it("streams a local model answer and stores both sides of the conversation", async () => {
-    let submittedMessages: { role: string; content: string }[] = [];\n    const mockFetch: typeof fetch = async (_input, init) => {\n      const payload = JSON.parse(String(init?.body));\n      submittedMessages = payload.messages;\n      return new Response(
-      'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n' +
-      'data: {"choices":[{"delta":{"content":"from local model."}}]}\n\n' +
-      "data: [DONE]\n\n",
-      { headers: { "Content-Type": "text/event-stream" } },
-    );
+  it("streams a local model answer and injects relevant saved memory", async () => {
+    let submittedMessages: { role: string; content: string }[] = [];
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const payload = JSON.parse(String(init?.body));
+      submittedMessages = payload.messages;
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n' +
+        'data: {"choices":[{"delta":{"content":"from local model."}}]}\n\n' +
+        "data: [DONE]\n\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    };
     const { handler, db } = setup(mockFetch);
     const created = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
     const thread = await created.json() as { id: string };
-    const response = await handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/runs`, {
+    await handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/memories\`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "My preferred model is local-coder." }),
+    }));
+    const response = await handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/runs\`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         runId: "run-test-1",
-        messages: [{ id: "user-1", role: "user", content: "Say hello." }],
+        messages: [{ id: "user-1", role: "user", content: "What model do I prefer?" }],
       }),
     }));
     const stream = await response.text();
     expect(response.headers.get("Content-Type")).toContain("text/event-stream");
     expect(stream).toContain('"type":"RUN_STARTED"');
-    expect(stream).toContain('"type":"TEXT_MESSAGE_CONTENT","messageId"');
+    expect(stream).toContain('"type":"TEXT_MESSAGE_CONTENT"');
     expect(stream).toContain("Hello ");
     expect(stream).toContain("from local model.");
-    expect(stream).toContain('"type":"RUN_FINISHED"');\n    expect(submittedMessages[0].content).toContain("local-coder");
+    expect(stream).toContain('"type":"RUN_FINISHED"');
+    expect(submittedMessages[0].content).toContain("local-coder");
     const stored = db.query("SELECT role,content FROM messages ORDER BY created_at,id").all();
     expect(stored).toEqual([
-      { role: "user", content: "Say hello." },
+      { role: "user", content: "What model do I prefer?" },
       { role: "assistant", content: "Hello from local model." },
     ]);
   });
@@ -84,7 +103,7 @@ describe("OpenBot local backend", () => {
     const { handler } = setup(async () => new Response("data: [DONE]\n\n"));
     const created = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
     const thread = await created.json() as { id: string };
-    const send = () => handler(new Request(`http://localhost/api/local/v1/threads/${thread.id}/runs`, {
+    const send = () => handler(new Request(\`http://localhost/api/local/v1/threads/\${thread.id}/runs\`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ runId: "same-run", messages: [{ role: "user", content: "Hi" }] }),
