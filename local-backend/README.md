@@ -80,7 +80,17 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | POST | `/api/local/v1/threads/{id}/memories` | Explicitly save a memory |
 | POST | `/api/local/v1/threads/{id}/runs` | Run local model and stream events |
 
-## Tests\n\nRun the focused tests with:\n\n```powershell\nbun run local:backend:test\n```\n\nThe tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming and duplicate run protection.\n\n## Security and current limitations
+## Tests
+
+Run the focused tests with:
+
+```powershell
+bun run local:backend:test
+```
+
+The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming and duplicate run protection.
+
+## Security and current limitations
 
 - Single-user local mode only. There is no login or multi-user boundary yet.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
