@@ -230,12 +230,8 @@ export function createLocalApi(
       const system = [
         "You are the assistant inside a self-hosted OpenBot installation.",
         "Answer helpfully and accurately. If you are uncertain, say so. Never claim to have executed a tool or changed a system unless a tool result confirms it.",
-        memories.length ? "Relevant user-approved local memories:
-" + memories.map((memory) => "- " + memory.content).join("
-") : "",
-      ].filter(Boolean).join("
-
-");
+        memories.length ? "Relevant user-approved local memories:\n" + memories.map((memory) => "- " + memory.content).join("\n") : "",
+      ].filter(Boolean).join("\n\n");
       const messages: ChatMessage[] = [{ role: "system", content: system }, ...history];
 
       const stream = new ReadableStream<Uint8Array>({
