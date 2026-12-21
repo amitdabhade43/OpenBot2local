@@ -9,6 +9,7 @@ Start with [How OpenBot works](how-openbot-works.md): what a Bot has, and where 
 - [Configuration](configuration.md): environment variables and tenant package YAML.
 - [Windows + local LLM](local-windows-llm.md): configure Foundry Local, Ollama, llama.cpp or a LAN OpenAI-compatible gateway, and start the stack from PowerShell.
 - [Fully local backend plan](fully-local-backend-plan.md): source boundary, Intelligence replacement architecture, implementation phases and acceptance gates.
+- [Local backend vertical slice](../local-backend/README.md): standalone local chat UI, SQLite conversations, saved memory and streamed local-model responses.
 - [Personal edition](personal-edition.md): OpenBot for one person, with no sign-in.
 - [Development](development.md): local setup, migrations, ports, and quality checks.
 - [Don't break the API or the database](api-and-migrations.md): the hard rules every change to the API, an app's requests or the database keeps. Read it first.
