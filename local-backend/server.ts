@@ -687,8 +687,23 @@ export function createLocalApi(
             ("description" in body && (typeof body.description !== "string" || !body.description.trim() || body.description.length > 4000)) ||
             ("source" in body && (!body.source || typeof body.source !== "object" || JSON.stringify(body.source).length > 100000)))
           return respond({ error: "Invalid component draft.", code: "INVALID_COMPONENT" }, 400);
-        const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
-        if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        const current = db.query("SELECT title,description,kind,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; kind: string; draft: string | null } | null;
+        if (!current) {
+          const source = body.source as Record<string, unknown> | undefined;
+          const validSource = !!source && typeof source.html === "string" && typeof source.css === "string" &&
+            typeof source.jsFunctions === "string" && !!source.argumentSchema && typeof source.argumentSchema === "object" &&
+            !!source.sampleArguments && typeof source.sampleArguments === "object";
+          if (!/^custom_[a-z0-9_]{1,80}$/.test(name) || typeof body.title !== "string" || !body.title.trim() ||
+              typeof body.description !== "string" || body.description.length > 4000 || !validSource)
+            return respond({ error: "A new Playground component needs a custom_ name, title, description and valid source.", code: "INVALID_COMPONENT" }, 400);
+          const now = new Date().toISOString();
+          db.query("INSERT INTO local_components(name,title,kind,description,published,draft_json,created_at,updated_at) VALUES(?,?,'playground','',0,?,?,?)")
+            .run(name, body.title.trim(), JSON.stringify({ title: body.title.trim(), description: body.description, source }), now, now);
+          const created = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown>;
+          return respond({ component: componentResponse(created) }, 200);
+        }
+        if (current.kind !== "playground" && (("title" in body && body.title !== current.title) || ("source" in body && body.source !== null)))
+          return respond({ error: "A component shipped with OpenBot can only change its description.", code: "INVALID_COMPONENT" }, 400);
         const draft = { ...(current.draft ? JSON.parse(current.draft) : {}), ...body };
         db.query("UPDATE local_components SET draft_json=?,updated_at=? WHERE name=?").run(JSON.stringify(draft), new Date().toISOString(), name);
         const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown>;
