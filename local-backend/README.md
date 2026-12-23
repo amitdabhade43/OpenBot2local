@@ -182,6 +182,6 @@ The smoke test checks, in order:
 3. A real streamed generation through the backend's thread-run API.
 4. Durable run status, event cursor, assistant transcript and thread run history.
 
-It creates a conversation titled `Local model smoke test` and leaves it in the local SQLite database for inspection. It does not call hosted model APIs. The model server and backend must already be running; model generation can take up to `LOCAL_LLM_TIMEOUT_MS`.
+It creates a local thread titled `Local model smoke test` and leaves it in the local SQLite database for inspection. It does not call hosted model APIs. The model server and backend must already be running; model generation can take up to `LOCAL_LLM_TIMEOUT_MS`.
 
 This smoke test is intentionally not run in hosted GitHub CI because CI has no access to your Windows machine's Foundry Local process, local GPU or private LAN model gateway. CI continues to run deterministic mocked-model tests and strict typechecks. A successful CI run is not evidence of real inference; the smoke test's successful output on your machine is the required local-model evidence.
