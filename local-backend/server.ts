@@ -304,6 +304,7 @@ export function createLocalApi(
         api: ["v2"],
         firstRunInCreate: false,
         conversationBotChange: false,
+        partialBotChanges: true,
         runStop: true,
         learning: false,
         sharedConversations: false,
@@ -498,7 +499,7 @@ export function createLocalApi(
       const row = getLocalConversation(db, decodeURIComponent(markRead[2]));
       if (!row) return respond({ error: "Conversation not found", code: "CONVERSATION_NOT_FOUND" }, 404);
       const body = await request.json().catch(() => ({})) as { messageId?: unknown };
-      const messageId = typeof body.messageId === "string" && body.messageId.length <= 500 ? body.messageId : null;
+      const messageId = typeof body.messageId === "string" && body.messageId.length > 0 && body.messageId.length <= 500 ? body.messageId : null;
       if (body.messageId !== undefined && messageId === null) return respond({ error: "messageId must be a non-empty string of at most 500 characters.", code: "INVALID_REQUEST" }, 400);
       if (messageId && !db.query("SELECT id FROM messages WHERE id=? AND thread_id=?").get(messageId, row.threadId)) {
         return respond({ error: "Message not found in this conversation.", code: "MESSAGE_NOT_FOUND" }, 404);
