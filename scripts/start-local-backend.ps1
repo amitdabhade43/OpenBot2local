@@ -17,6 +17,12 @@ if (-not (Test-Path $envFile)) {
     Write-Host "Created .env.local. Review the local model URL and model name before continuing."
 }
 
+$appEnvFile = Join-Path $root "app/.env.local"
+if (-not (Test-Path $appEnvFile)) {
+    Copy-Item (Join-Path $root "app/.env.local.example") $appEnvFile
+    Write-Host "Created app/.env.local with the local API proxy and CopilotKit runtime settings."
+}
+
 Get-Content $envFile | ForEach-Object {
     $line = $_.Trim()
     if (-not $line -or $line.StartsWith("#") -or $line -notmatch "^([A-Za-z_][A-Za-z0-9_]*)=(.*)$") { return }
