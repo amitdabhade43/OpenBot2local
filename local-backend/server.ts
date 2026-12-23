@@ -115,8 +115,12 @@ function localBots(db: Database): ReturnType<typeof localBot>[] {
       instructions: "You are the user's personal assistant. Be helpful, practical, and honest. Use only capabilities actually available in this local installation.",
     }),
     ...rows.map((row) => localBot({
-      ...row,
-      ...(row.instructions === null ? {} : { instructions: row.instructions }),
+      id: row.id,
+      name: row.name,
+      title: row.title,
+      roleDescription: row.roleDescription,
+      visibility: row.visibility,
+      ...(typeof row.instructions === "string" ? { instructions: row.instructions } : {}),
     })),
   ];
 }
