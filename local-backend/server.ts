@@ -108,6 +108,32 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS local_conversations_updated ON local_conversations(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS local_skills (
+      slug TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+      instructions TEXT NOT NULL, tools_json TEXT NOT NULL DEFAULT '[]',
+      owner_id TEXT, bot_ids_json TEXT NOT NULL DEFAULT '[]',
+      usable_on_your_bots INTEGER NOT NULL DEFAULT 1, files_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS local_artifacts (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
+      owner_id TEXT NOT NULL DEFAULT 'local-user', pinned INTEGER NOT NULL DEFAULT 0,
+      visibility TEXT NOT NULL DEFAULT 'private', source_json TEXT,
+      current_version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS local_artifacts_updated ON local_artifacts(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS local_artifact_versions (
+      artifact_id TEXT NOT NULL REFERENCES local_artifacts(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL, content_json TEXT NOT NULL, note TEXT, author_json TEXT NOT NULL,
+      restored_from INTEGER, created_at TEXT NOT NULL, bytes INTEGER NOT NULL,
+      PRIMARY KEY(artifact_id,number)
+    );
+    CREATE TABLE IF NOT EXISTS local_attachments (
+      id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, upload_group TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+      content BLOB NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS local_attachments_conversation ON local_attachments(conversation_id,created_at);
     CREATE TABLE IF NOT EXISTS local_components (
       name TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
       description TEXT NOT NULL, source_json TEXT, draft_json TEXT,
@@ -211,6 +237,22 @@ function getLocalConversation(db: Database, id: string): LocalConversationRow | 
   return (db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,last_read_at AS lastReadAt,last_read_message_id AS lastReadMessageId,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations WHERE id=?").get(id) as LocalConversationRow | null) ?? null;
 }
 
+type LocalArtifactRow = { id:string; title:string; kind:string; pinned:number; visibility:string; source_json:string|null; current_version:number; created_at:string; updated_at:string };
+function artifactSummary(row: LocalArtifactRow) {
+  return {
+    id: row.id, title: row.title, kind: row.kind, visibility: row.visibility,
+    owner: { id: "local-user", name: "Local User" },
+    source: row.source_json ? JSON.parse(row.source_json) : null,
+    pinned: row.pinned === 1, canEdit: true, canDelete: true, canShare: false,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+function artifactVersion(db: Database, artifactId: string, number: number, current: number) {
+  const row = db.query("SELECT note,author_json AS authorJson,restored_from AS restoredFrom,created_at AS createdAt,bytes FROM local_artifact_versions WHERE artifact_id=? AND number=?")
+    .get(artifactId, number) as { note:string|null; authorJson:string; restoredFrom:number|null; createdAt:string; bytes:number } | null;
+  if (!row) return null;
+  return { number, author: JSON.parse(row.authorJson), note: row.note, restoredFrom: row.restoredFrom, createdAt: row.createdAt, bytes: row.bytes, current: number === current };
+}
 function componentResponse(row: Record<string, unknown>) {
   const draft = typeof row.draft_json === "string" ? JSON.parse(row.draft_json) as Record<string, unknown> : null;
   const sourceDraft = draft?.source && typeof draft.source === "object" ? draft.source as Record<string, unknown> : null;
