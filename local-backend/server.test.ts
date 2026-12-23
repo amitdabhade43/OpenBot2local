@@ -410,8 +410,11 @@ describe("OpenBot local backend", () => {
 
   it("runs a group conversation sequentially and persists Bot attribution", async () => {
     let calls = 0;
-    const mockFetch: typeof fetch = async () => {
+    const prompts: string[] = [];
+    const mockFetch: typeof fetch = async (_input, init) => {
       calls += 1;
+      const payload = JSON.parse(String(init?.body)) as { messages: { role: string; content: string }[] };
+      prompts.push(payload.messages[0]?.content ?? "");
       const answer = calls === 1 ? "First specialist response." : "Second specialist builds on the first.";
       return new Response(
         `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n` + "data: [DONE]\n\n",
@@ -421,7 +424,7 @@ describe("OpenBot local backend", () => {
     const { handler, db } = setup(mockFetch);
     const createdBot = await handler(new Request("http://localhost/api/v2/organizations/default/bots", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "Second Specialist", title: "Independent review", roleDescription: "Review the first answer critically.", visibility: "private" }),
+      body: JSON.stringify({ name: "Second Specialist", title: "Independent review", roleDescription: "Review the first answer critically.", instructions: "Always challenge unsupported assumptions.", visibility: "private" }),
     }));
     const { bot } = await createdBot.json() as { bot: { id: string } };
     const createdConversation = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
@@ -438,6 +441,9 @@ describe("OpenBot local backend", () => {
     const stream = await response.text();
     expect(response.status).toBe(200);
     expect(calls).toBe(2);
+    expect(prompts[0]).toContain("Personal Assistant");
+    expect(prompts[1]).toContain("Always challenge unsupported assumptions.");
+    expect(prompts[1]).toContain("First specialist response.");
     expect(stream).toContain('"botId":"personal-assistant"');
     expect(stream).toContain(`"botId":"${bot.id}"`);
     expect(stream).toContain('"type":"RUN_FINISHED"');
