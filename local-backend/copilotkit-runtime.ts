@@ -128,7 +128,7 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Datab
         bot.instructions ? `Bot-specific instructions:\n${bot.instructions}` : "",
       ] : []),
     ].filter(Boolean).join("\n\n"),
-    maxSteps: 1,
+    maxSteps: 10,
   });
 
   const agent = agentFor();
