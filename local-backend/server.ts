@@ -1073,10 +1073,6 @@ export function createLocalApi(
     if (memoryMatch && request.method === "POST") {
       const threadId = decodeURIComponent(memoryMatch[1]);
       if (!db.query("SELECT id FROM threads WHERE id = ?").get(threadId)) return respond({ error: "Thread not found" }, 404);
-
-    if (memoryMatch && request.method === "POST") {
-      const threadId = decodeURIComponent(memoryMatch[1]);
-      if (!db.query("SELECT id FROM threads WHERE id = ?").get(threadId)) return respond({ error: "Thread not found" }, 404);
       const body = await request.json().catch(() => ({})) as { content?: string };
       const content = body.content?.trim();
       if (!content || content.length > 4000) return respond({ error: "Memory content must be between 1 and 4000 characters." }, 400);
