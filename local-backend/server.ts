@@ -929,6 +929,7 @@ export function createLocalApi(
       if (rpc.method === "ping") return rpcResult({});
       if (rpc.method === "tools/list") {
         const botId = request.headers.get("x-openbot-bot-id") ?? "personal-assistant";
+        if (!localBots(db).some((bot) => bot.id === botId)) return rpcError(-32001, "Bot not found.");
         const rows = db.query("SELECT tool_name AS name,allowed FROM local_tool_permissions WHERE bot_id=?").all(botId) as { name: string; allowed: number }[];
         const permissions = Object.fromEntries(rows.map((row) => [row.name, row.allowed === 1]));
         return rpcResult({ tools: toolCatalog.map((tool) => ({
@@ -943,6 +944,7 @@ export function createLocalApi(
         if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args))
           return rpcError(-32602, "tools/call requires a tool name and object arguments.");
         const botId = request.headers.get("x-openbot-bot-id") ?? "personal-assistant";
+        if (!localBots(db).some((bot) => bot.id === botId)) return rpcError(-32001, "Bot not found.");
         const threadId = request.headers.get("x-openbot-thread-id") ?? undefined;
         const internal = await handle(new Request("http://localhost/api/local/v1/tools/" + encodeURIComponent(name) + "/execute", {
           method: "POST", headers: { "Content-Type": "application/json" },
