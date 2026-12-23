@@ -414,7 +414,7 @@ describe("OpenBot local backend", () => {
     const mockFetch: typeof fetch = async (_input, init) => {
       calls += 1;
       const payload = JSON.parse(String(init?.body)) as { messages: { role: string; content: string }[] };
-      prompts.push(payload.messages[0]?.content ?? "");
+      prompts.push(payload.messages.map((message) => message.content).join("\n"));
       const answer = calls === 1 ? "First specialist response." : "Second specialist builds on the first.";
       return new Response(
         `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n` + "data: [DONE]\n\n",
