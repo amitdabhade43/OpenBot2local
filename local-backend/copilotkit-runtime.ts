@@ -90,6 +90,7 @@ export function persistCopilotMessages(
  */
 export type LocalCopilotRuntimeHandler = ((request: Request) => Promise<Response>) & {
   registerAgent?: (agentId: string) => void;
+  unregisterAgent?: (agentId: string) => void;
 };
 
 export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Database): LocalCopilotRuntimeHandler {
@@ -165,6 +166,10 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Datab
       "SELECT name,title,role_description AS roleDescription,instructions FROM local_bots WHERE id=?",
     ).get(agentId) as { name: string; title: string; roleDescription: string; instructions: string | null } | null;
     if (bot) agents[agentId] = agentFor(bot);
+  };
+  handler.unregisterAgent = (agentId: string) => {
+    if (!agentId || agentId === "default" || agentId === "personal-assistant") return;
+    delete agents[agentId];
   };
   return handler;
 }
