@@ -7,6 +7,12 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+$baseEnvFile = Join-Path $root ".env"
+if (-not (Test-Path $baseEnvFile)) {
+    Copy-Item (Join-Path $root ".env.example") $baseEnvFile
+    Write-Host "Created .env from .env.example for the app's build-time tenant configuration."
+}
+
 if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
     throw "Bun was not found. Install Bun 1.4+ and reopen PowerShell."
 }
