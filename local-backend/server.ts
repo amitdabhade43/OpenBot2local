@@ -54,8 +54,45 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       status TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS local_bots (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      role_description TEXT NOT NULL DEFAULT '',
+      visibility TEXT NOT NULL DEFAULT 'private',
+      created_at TEXT NOT NULL
+    );
   `);
   return db;
+}
+
+function localBot(input: {
+  id: string; name: string; title: string; roleDescription: string; visibility: string; systemOwned?: boolean;
+}) {
+  const systemOwned = input.systemOwned === true;
+  return {
+    id: input.id,
+    name: input.name,
+    title: input.title,
+    roleDescription: input.roleDescription,
+    avatarSeed: input.id,
+    visibility: input.visibility,
+    hidden: false,
+    pinned: false,
+    systemOwned,
+    endpoint: null,
+    hasAuth: false,
+    hasCallbackToken: false,
+    isolated: false,
+    canManage: !systemOwned,
+    mine: !systemOwned,
+    assignedToMe: false,
+    builtIn: false,
+    runsOnOpenBotModel: true,
+    keyFromOpenBot: false,
+    isolationActive: false,
+    isolationOffReason: null,
+  };
 }
 
 function json(data: unknown, status = 200) {
@@ -183,6 +220,88 @@ export function createLocalApi(
 
     if (path === "/health" && request.method === "GET") {
       return respond({ status: "ok", service: "openbot-local-backend", model: config.modelName });
+    }
+
+    // Personal-edition bootstrap endpoints. These match the existing OpenBot frontend's
+    // generated REST client paths; no hosted sign-in or Intelligence service is involved.
+    const deploymentMatch = path.match(/^\/api\/v2\/organizations\/([^/]+)\/deployment$/);
+    if (deploymentMatch && request.method === "GET") {
+      if (decodeURIComponent(deploymentMatch[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      return respond({
+        edition: "personal",
+        localEvaluation: true,
+        generativeUi: true,
+        selfHostBanner: false,
+        transcription: false,
+        voice: false,
+        durableHistory: true,
+        authProviders: [],
+        ssoConfigured: false,
+        ssoRequired: false,
+        builtInBots: true,
+        isolatedBots: false,
+        botComputers: false,
+        bugReports: false,
+        api: ["v2"],
+        firstRunInCreate: false,
+        conversationBotChange: false,
+        runStop: true,
+        learning: false,
+        sharedConversations: false,
+        attachmentLimits: { imageBytes: 10_485_760, documentBytes: 10_485_760, fileBytes: 10_485_760 },
+      });
+    }
+
+    const personMatch = path.match(/^\/api\/v2\/organizations\/([^/]+)\/people\/([^/]+)$/);
+    if (personMatch && request.method === "GET") {
+      const organizationId = decodeURIComponent(personMatch[1]);
+      const personId = decodeURIComponent(personMatch[2]);
+      if (organizationId !== "default" || (personId !== "me" && personId !== "local-user")) return respond({ error: "Person not found", code: "PERSON_NOT_FOUND" }, 404);
+      const email = process.env.LOCAL_PERSON_EMAIL ?? "local@openbot.invalid";
+      const name = process.env.LOCAL_PERSON_NAME ?? "Local User";
+      return respond({
+        person: {
+          id: "local-user",
+          email,
+          name,
+          image: null,
+          role: "owner",
+          needsName: false,
+          onboarding: null,
+          providers: [],
+          lastSignedInAt: null,
+          revoked: false,
+          configuredAdmin: true,
+        },
+        openbotVersion: null,
+      });
+    }
+
+    const botsMatch = path.match(/^\/api\/v2\/organizations\/([^/]+)\/bots$/);
+    if (botsMatch && (request.method === "GET" || request.method === "POST")) {
+      if (decodeURIComponent(botsMatch[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string } | null;
+        const name = body?.name?.trim();
+        const title = body?.title?.trim() ?? "";
+        const roleDescription = body?.roleDescription?.trim() ?? "";
+        const visibility = body?.visibility ?? "private";
+        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || !["private", "public"].includes(visibility)) {
+          return respond({ error: "A valid Bot name, title, role description and visibility are required.", code: "INVALID_BOT" }, 400);
+        }
+        const id = "agent_" + crypto.randomUUID();
+        db.query("INSERT INTO local_bots(id,name,title,role_description,visibility,created_at) VALUES(?,?,?,?,?,?)")
+          .run(id, name, title, roleDescription, visibility, new Date().toISOString());
+        return respond({ bot: localBot({ id, name, title, roleDescription, visibility }) }, 201);
+      }
+      const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+      const rows = db.query("SELECT id,name,title,role_description AS roleDescription,visibility FROM local_bots ORDER BY created_at ASC,id ASC")
+        .all() as { id: string; name: string; title: string; roleDescription: string; visibility: string }[];
+      const bots = [
+        localBot({ id: "general-assistant", name: "General Assistant", title: "Everyday Work", roleDescription: "Help with everyday work using clear, concise, and accurate answers.", visibility: "public", systemOwned: true }),
+        ...rows.map((row) => localBot(row)),
+      ].filter((bot) => !search || (bot.name + " " + bot.title).toLowerCase().includes(search));
+      return respond({ bots, nextCursor: null });
     }
 
     if (path === "/api/local/v1/threads" && request.method === "POST") {
