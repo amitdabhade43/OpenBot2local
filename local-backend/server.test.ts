@@ -77,6 +77,65 @@ describe("OpenBot local backend", () => {
       .toEqual({ status: "completed" });
   });
 
+  it("serves the existing app's local personal-edition deployment and profile APIs", async () => {
+    const { handler } = setup();
+    const deployment = await handler(new Request("http://localhost/api/v2/organizations/default/deployment"));
+    expect(deployment.status).toBe(200);
+    expect(await deployment.json()).toMatchObject({
+      edition: "personal",
+      localEvaluation: true,
+      authProviders: [],
+      ssoConfigured: false,
+      ssoRequired: false,
+      builtInBots: true,
+    });
+
+    const person = await handler(new Request("http://localhost/api/v2/organizations/default/people/me"));
+    expect(person.status).toBe(200);
+    expect(await person.json()).toMatchObject({
+      person: {
+        id: "local-user",
+        role: "owner",
+        onboarding: null,
+        providers: [],
+        revoked: false,
+      },
+      openbotVersion: null,
+    });
+  });
+
+  it("lists and creates persistent Bots through the existing v2 API paths", async () => {
+    const { handler, db } = setup();
+    const initial = await handler(new Request("http://localhost/api/v2/organizations/default/bots"));
+    expect(await initial.json()).toMatchObject({
+      bots: [{ id: "general-assistant", name: "General Assistant", systemOwned: true }],
+      nextCursor: null,
+    });
+
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/bots", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Research Assistant",
+        title: "Research",
+        roleDescription: "Research supplied documents and summarize evidence.",
+        visibility: "private",
+      }),
+    }));
+    expect(created.status).toBe(201);
+    const body = await created.json() as { bot: { id: string; name: string; mine: boolean } };
+    expect(body.bot).toMatchObject({ name: "Research Assistant", mine: true, canManage: true });
+    expect(db.query("SELECT name FROM local_bots WHERE id=?").get(body.bot.id)).toEqual({
+      name: "Research Assistant",
+    });
+  });
+
+  it("does not expose local personal-edition data under an unknown organization", async () => {
+    const { handler } = setup();
+    const response = await handler(new Request("http://localhost/api/v2/organizations/not-default/bots"));
+    expect(response.status).toBe(404);
+  });
+
   it("reports health without contacting a cloud service", async () => {
     const { handler } = setup();
     const response = await handler(new Request("http://localhost/health"));
