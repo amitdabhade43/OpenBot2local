@@ -1420,16 +1420,16 @@ export function createLocalApi(
       ].filter(Boolean).join("\n\n");
       const abortController = new AbortController();
       activeRuns.set(runId, abortController);
+      let viewerConnected = true;
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           const encoder = new TextEncoder();
-          let closed = false;
           const emit = (type: string, fields: Record<string, unknown> = {}) => {
             const createdAt = new Date().toISOString();
             const payload = { type, ...fields, runId };
             const inserted = db.query("INSERT INTO run_events(run_id,event_type,payload_json,created_at) VALUES(?,?,?,?) RETURNING seq")
               .get(runId, type, JSON.stringify(payload), createdAt) as { seq: number };
-            if (!closed) controller.enqueue(encoder.encode("id: " + inserted.seq + "\ndata: " + JSON.stringify({ ...payload, eventId: inserted.seq }) + "\n\n"));
+            if (viewerConnected) controller.enqueue(encoder.encode("id: " + inserted.seq + "\ndata: " + JSON.stringify({ ...payload, eventId: inserted.seq }) + "\n\n"));
           };
           void (async () => {
             emit("RUN_STARTED", { threadId, botIds: selectedBotIds });
@@ -1476,12 +1476,12 @@ export function createLocalApi(
               emit("RUN_ERROR", { message: cancelled ? "Run cancelled by the user." : message, code: cancelled ? "RUN_CANCELLED" : "LOCAL_MODEL_ERROR" });
             } finally {
               activeRuns.delete(runId);
-              if (!closed) { closed = true; controller.close(); }
+              if (viewerConnected) { viewerConnected = false; controller.close(); }
             }
           })();
         },
         // Disconnecting a viewer does not cancel the durable run. Reconnect at /runs/{id}/events.
-        cancel() { /* The run continues and its events are persisted for replay. */ },
+        cancel() { viewerConnected = false; /* The run continues and its events are persisted for replay. */ },
       });
       const headers = new Headers({
         "Content-Type": "text/event-stream; charset=utf-8",
