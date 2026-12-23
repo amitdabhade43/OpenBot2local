@@ -534,4 +534,87 @@ describe("OpenBot local backend", () => {
     expect(db.query("SELECT kind,published,revision FROM local_components WHERE name=?").get("custom_demo")).toEqual({ kind: "playground", published: 1, revision: 2 });
   });
 
+  it("supports searchable, editable, pinnable and deletable local memories", async () => {
+    const { handler, db } = setup();
+    const created = await handler(new Request("http://localhost/api/local/v1/memories", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Preferred model", content: "The preferred coding model is local-coder with a 20GB GPU.", scope: "global", tags: ["model", "local"] }),
+    }));
+    expect(created.status).toBe(201);
+    const body = await created.json() as { memory: { id: string } };
+    const search = await handler(new Request("http://localhost/api/local/v1/memories/search", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query: "coding model local-coder" }),
+    }));
+    expect(await search.json()).toMatchObject({ memories: [{ id: body.memory.id, title: "Preferred model" }] });
+    const updated = await handler(new Request("http://localhost/api/local/v1/memories/" + body.memory.id, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "The selected model is Phi-4.", pinned: true, tags: ["updated"] }),
+    }));
+    expect(updated.status).toBe(200);
+    expect(db.query("SELECT content,pinned,tags_json FROM memories WHERE id=?").get(body.memory.id))
+      .toEqual({ content: "The selected model is Phi-4.", pinned: 1, tags_json: '["updated"]' });
+    const removed = await handler(new Request("http://localhost/api/local/v1/memories/" + body.memory.id, { method: "DELETE" }));
+    expect(removed.status).toBe(204);
+    expect(db.query("SELECT COUNT(*) AS count FROM memories").get()).toEqual({ count: 0 });
+  });
+
+  it("executes permitted calculator tools and records an audit event", async () => {
+    const { handler, db } = setup();
+    const response = await handler(new Request("http://localhost/api/local/v1/tools/calculator.evaluate/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botId: "personal-assistant", arguments: { expression: "(12 + 8) * 2 / 4" } }),
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ result: { expression: "(12 + 8) * 2 / 4", value: 10 } });
+    const denied = await handler(new Request("http://localhost/api/local/v1/tools/calculator.evaluate/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botId: "personal-assistant", arguments: { expression: "process.exit()" } }),
+    }));
+    expect(denied.status).toBe(400);
+    expect(db.query("SELECT outcome FROM local_tool_audit ORDER BY created_at").all()).toEqual([{ outcome: "executed" }, { outcome: "failed" }]);
+  });
+
+  it("enforces per-Bot tool permissions and requires approval before memory writes", async () => {
+    const { handler, db } = setup();
+    const denied = await handler(new Request("http://localhost/api/local/v1/tools/memory.save/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botId: "personal-assistant", arguments: { content: "Only save after approval." } }),
+    }));
+    expect(denied.status).toBe(403);
+    const grant = await handler(new Request("http://localhost/api/local/v1/bots/personal-assistant/tools/memory.save", { method: "PUT" }));
+    expect(await grant.json()).toMatchObject({ allowed: true });
+    const requested = await handler(new Request("http://localhost/api/local/v1/tools/memory.save/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botId: "personal-assistant", arguments: { content: "Save only after explicit approval.", title: "Approval test" } }),
+    }));
+    expect(requested.status).toBe(202);
+    const pending = await requested.json() as { approval: { id: string; status: string } };
+    expect(pending.approval.status).toBe("pending");
+    expect(db.query("SELECT COUNT(*) AS count FROM memories").get()).toEqual({ count: 0 });
+    const decision = await handler(new Request("http://localhost/api/local/v1/approvals/" + pending.approval.id + "/decision", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "approve" }),
+    }));
+    expect(await decision.json()).toMatchObject({ approval: { status: "executed", result: { saved: true } } });
+    expect(db.query("SELECT content,source FROM memories").get()).toEqual({ content: "Save only after explicit approval.", source: "approved-tool" });
+    expect(db.query("SELECT status FROM local_tool_approvals WHERE id=?").get(pending.approval.id)).toEqual({ status: "executed" });
+    const audit = await handler(new Request("http://localhost/api/local/v1/tool-audit"));
+    expect(await audit.json()).toMatchObject({ events: expect.arrayContaining([expect.objectContaining({ outcome: "approval_requested" }), expect.objectContaining({ outcome: "executed" })]) });
+  });
+
+  it("rejects approval requests without running their action", async () => {
+    const { handler, db } = setup();
+    await handler(new Request("http://localhost/api/local/v1/bots/personal-assistant/tools/memory.save", { method: "PUT" }));
+    const requested = await handler(new Request("http://localhost/api/local/v1/tools/memory.save/execute", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botId: "personal-assistant", arguments: { content: "This must not be stored." } }),
+    }));
+    const pending = await requested.json() as { approval: { id: string } };
+    const rejected = await handler(new Request("http://localhost/api/local/v1/approvals/" + pending.approval.id + "/decision", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: "reject", reason: "User declined." }),
+    }));
+    expect(await rejected.json()).toMatchObject({ approval: { status: "rejected" } });
+    expect(db.query("SELECT COUNT(*) AS count FROM memories").get()).toEqual({ count: 0 });
+  });
+
 });
