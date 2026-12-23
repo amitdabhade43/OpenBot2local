@@ -15,6 +15,8 @@ on:
   pull_request:
     paths:
       - "local-backend/**"
+      - "app/src/lib/copilot/**"
+      - "app/.env.local.example"
       - "scripts/start-local-backend.ps1"
       - ".env.local.example"
       - "package.json"
@@ -32,7 +34,7 @@ jobs:
   test:
     name: Bun local-backend tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@v4
