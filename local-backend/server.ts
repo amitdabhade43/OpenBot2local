@@ -1380,6 +1380,12 @@ export function createLocalApi(
     }
 
     const runMatch = path.match(/^\/api\/local\/v1\/threads\/([^/]+)\/runs$/);
+    if (runMatch && request.method === "GET") {
+      const threadId = decodeURIComponent(runMatch[1]);
+      if (!db.query("SELECT id FROM threads WHERE id=?").get(threadId)) return respond({error:"Thread not found."},404);
+      const runs = db.query("SELECT id,status,created_at AS createdAt,completed_at AS completedAt,error FROM runs WHERE thread_id=? ORDER BY created_at DESC LIMIT 100").all(threadId);
+      return respond({runs});
+    }
     if (runMatch && request.method === "POST") {
       const threadId = decodeURIComponent(runMatch[1]);
       if (!db.query("SELECT id FROM threads WHERE id = ?").get(threadId)) return respond({ error: "Thread not found" }, 404);
