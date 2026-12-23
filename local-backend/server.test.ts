@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createLocalApi, openLocalDatabase } from "./server";
-import { createLocalCopilotRuntime } from "./copilotkit-runtime";
+import { createLocalCopilotRuntime, persistCopilotMessages } from "./copilotkit-runtime";
 
 const databases: ReturnType<typeof openLocalDatabase>[] = [];
 afterEach(() => {
@@ -56,6 +56,25 @@ describe("OpenBot local backend", () => {
     expect(response.status).toBe(200);
     expect(receivedPath).toBe("/api/copilotkit/info");
     expect(await response.json()).toEqual({ local: true });
+  });
+
+  it("persists CopilotKit run transcripts to SQLite idempotently", () => {
+    const db = openLocalDatabase(":memory:");
+    databases.push(db);
+    const messages = [
+      { id: "local-user-1", role: "user", content: "Hello local OpenBot" },
+      { id: "local-assistant-1", role: "assistant", content: "Hello. I am running locally." },
+    ];
+    persistCopilotMessages(db, "local-thread-1", "local-run-1", messages);
+    persistCopilotMessages(db, "local-thread-1", "local-run-1", messages);
+    expect(db.query("SELECT title FROM threads WHERE id=?").get("local-thread-1"))
+      .toEqual({ title: "Hello local OpenBot" });
+    expect(db.query("SELECT role,content FROM messages ORDER BY rowid").all()).toEqual([
+      { role: "user", content: "Hello local OpenBot" },
+      { role: "assistant", content: "Hello. I am running locally." },
+    ]);
+    expect(db.query("SELECT status FROM runs WHERE id=?").get("local-run-1"))
+      .toEqual({ status: "completed" });
   });
 
   it("reports health without contacting a cloud service", async () => {
