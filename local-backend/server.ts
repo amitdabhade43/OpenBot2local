@@ -38,7 +38,8 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       run_id TEXT,
       role TEXT NOT NULL CHECK(role IN ('user','assistant')),
       content TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      bot_id TEXT
     );
     CREATE INDEX IF NOT EXISTS messages_thread_created ON messages(thread_id, created_at);
     CREATE TABLE IF NOT EXISTS memories (
@@ -80,7 +81,15 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS local_conversations_updated ON local_conversations(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS local_components (
+      name TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
+      description TEXT NOT NULL, source_json TEXT, draft_json TEXT,
+      published INTEGER NOT NULL DEFAULT 1, allowed_bot_ids TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
   `);
+  const messageColumns = db.query("PRAGMA table_info(messages)").all() as { name: string }[];
+  if (!messageColumns.some((column) => column.name === "bot_id")) db.exec("ALTER TABLE messages ADD COLUMN bot_id TEXT");
   const conversationColumns = db.query("PRAGMA table_info(local_conversations)").all() as { name: string }[];
   if (!conversationColumns.some((column) => column.name === "last_read_at")) {
     db.exec("ALTER TABLE local_conversations ADD COLUMN last_read_at TEXT");
@@ -289,7 +298,7 @@ export function createLocalApi(
       return respond({
         edition: "personal",
         localEvaluation: true,
-        generativeUi: false,
+        generativeUi: true,
         selfHostBanner: false,
         transcription: false,
         voice: false,
@@ -307,7 +316,7 @@ export function createLocalApi(
         partialBotChanges: true,
         runStop: true,
         learning: false,
-        sharedConversations: false,
+        sharedConversations: true,
         attachmentLimits: { imageBytes: 10_485_760, documentBytes: 10_485_760, fileBytes: 10_485_760 },
       });
     }
@@ -419,17 +428,22 @@ export function createLocalApi(
       if (decodeURIComponent(organizationConversations[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
       if (request.method === "POST") {
         const body = await request.json().catch(() => null) as { botIds?: unknown; group?: boolean; run?: unknown } | null;
-        const botIds = Array.isArray(body?.botIds) ? body.botIds.filter((id): id is string => typeof id === "string" && id.trim() !== "") : [];
-        if (botIds.length !== 1 || new Set(botIds).size !== 1 || body?.group === true || body?.run !== undefined) {
-          return respond({ error: "The local runtime currently supports one Bot per conversation and starts the first run separately.", code: "LOCAL_CONVERSATION_NOT_SUPPORTED" }, 501);
+        const requested = Array.isArray(body?.botIds) ? body.botIds : [];
+        if (requested.length < 1 || requested.length > 8 || requested.some((id) => typeof id !== "string" || !id.trim()) ||
+            new Set(requested).size !== requested.length || body?.run !== undefined) {
+          return respond({ error: "A conversation must contain 1 to 8 distinct Bot IDs; first-run payloads are not supported.", code: "INVALID_CONVERSATION" }, 400);
         }
-        const bot = localBots(db).find((candidate) => candidate.id === botIds[0]);
-        if (!bot) return respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
+        const botIds = requested as string[];
+        const availableBots = localBots(db);
+        const selectedBots = botIds.map((id) => availableBots.find((candidate) => candidate.id === id));
+        if (selectedBots.some((item) => !item)) return respond({ error: "One or more Bots were not found.", code: "BOT_NOT_FOUND" }, 404);
+        const bot = selectedBots[0]!;
         const id = "conversation_" + crypto.randomUUID();
         const threadId = crypto.randomUUID();
         const now = new Date().toISOString();
         db.query("INSERT INTO threads(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(threadId, "New conversation", now, now);
-        db.query("INSERT INTO local_conversations(id,thread_id,bot_ids,name,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id, threadId, JSON.stringify(botIds), bot.name, now, now);
+        const conversationName = selectedBots.map((item) => item!.name).join(" + ").slice(0, 160);
+        db.query("INSERT INTO local_conversations(id,thread_id,bot_ids,name,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id, threadId, JSON.stringify(botIds), conversationName, now, now);
         const row = getLocalConversation(db, id);
         if (!row) return respond({ error: "Conversation could not be created.", code: "LOCAL_STORAGE_ERROR" }, 500);
         return respond({ conversation: localConversation(row) }, 201);
@@ -544,8 +558,8 @@ export function createLocalApi(
       const exists = db.query("SELECT id FROM threads WHERE id = ?").get(threadId);
       if (!exists) return respond({ error: "Thread not found" }, 404);
       const rows = db.query(
-        "SELECT id,role,content,created_at AS createdAt FROM messages WHERE thread_id = ? ORDER BY rowid",
-      ).all(threadId) as { id: string; role: "user" | "assistant"; content: string; createdAt: string }[];
+        "SELECT id,role,content,created_at AS createdAt,bot_id AS botId FROM messages WHERE thread_id = ? ORDER BY rowid",
+      ).all(threadId) as { id: string; role: "user" | "assistant"; content: string; createdAt: string; botId: string | null }[];
       const limitValue = Number(url.searchParams.get("limit"));
       const limit = Number.isInteger(limitValue) && limitValue > 0
         ? Math.min(limitValue, 500)
@@ -591,6 +605,62 @@ export function createLocalApi(
       return respond({ messages: rows });
     }
 
+    const componentsPath = path.match(/^\\/api\\/v2\\/organizations\\/([^/]+)\\/components(?:\\/([^/]+)(?:\\/(draft|publish))?)?$/);
+    if (componentsPath && decodeURIComponent(componentsPath[1]) === "default") {
+      const name = componentsPath[2] ? decodeURIComponent(componentsPath[2]) : null;
+      const action = componentsPath[3] ?? null;
+      if (path.endsWith("/components/announce") && request.method === "POST") {
+        const body = await request.json().catch(() => null) as { components?: unknown } | null;
+        if (!Array.isArray(body?.components) || body.components.length > 200) return respond({ error: "components must be an array of at most 200 entries.", code: "INVALID_COMPONENT" }, 400);
+        const added: unknown[] = [];
+        for (const item of body.components) {
+          if (!item || typeof item !== "object") return respond({ error: "Invalid component announcement.", code: "INVALID_COMPONENT" }, 400);
+          const value = item as Record<string, unknown>;
+          if (typeof value.name !== "string" || !/^[a-z][A-Za-z0-9]{1,79}$/.test(value.name) ||
+              typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
+              !["chart", "card"].includes(String(value.kind)) || typeof value.description !== "string" || !value.description.trim() || value.description.length > 4000)
+            return respond({ error: "Each component requires a valid name, title, chart/card kind and description.", code: "INVALID_COMPONENT" }, 400);
+          const now = new Date().toISOString();
+          db.query("INSERT OR IGNORE INTO local_components(name,title,kind,description,published,allowed_bot_ids,created_at,updated_at) VALUES(?,?,?,?,1,'[]',?,?)")
+            .run(value.name, value.title.trim(), value.kind, value.description.trim(), now, now);
+          added.push({ name: value.name, title: value.title.trim(), kind: value.kind, description: value.description.trim() });
+        }
+        return respond({ components: added });
+      }
+      if (!name && request.method === "GET") {
+        const rows = db.query("SELECT name,title,kind,description,published,allowed_bot_ids AS allowedBotIds,draft_json AS draft FROM local_components ORDER BY kind,title,name").all() as Record<string, unknown>[];
+        return respond({ components: rows.map((row) => ({ ...row, allowedBotIds: JSON.parse(String(row.allowedBotIds)), draft: row.draft ? JSON.parse(String(row.draft)) : null })), nextCursor: null });
+      }
+      if (name && !action && request.method === "GET") {
+        const row = db.query("SELECT name,title,kind,description,published,allowed_bot_ids AS allowedBotIds,draft_json AS draft,source_json AS source FROM local_components WHERE name=?").get(name) as Record<string, unknown> | null;
+        if (!row) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        return respond({ component: { ...row, allowedBotIds: JSON.parse(String(row.allowedBotIds)), draft: row.draft ? JSON.parse(String(row.draft)) : null, source: row.source ? JSON.parse(String(row.source)) : null } });
+      }
+      if (name && action === "draft" && ["PUT", "PATCH"].includes(request.method)) {
+        const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+        if (!body || !Object.keys(body).length || Object.keys(body).some((key) => !["title", "description", "source"].includes(key)) ||
+            ("title" in body && (typeof body.title !== "string" || !body.title.trim() || body.title.length > 120)) ||
+            ("description" in body && (typeof body.description !== "string" || !body.description.trim() || body.description.length > 4000)) ||
+            ("source" in body && (!body.source || typeof body.source !== "object" || JSON.stringify(body.source).length > 100000)))
+          return respond({ error: "Invalid component draft.", code: "INVALID_COMPONENT" }, 400);
+        const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
+        if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        const draft = { ...(current.draft ? JSON.parse(current.draft) : {}), ...body };
+        db.query("UPDATE local_components SET draft_json=?,updated_at=? WHERE name=?").run(JSON.stringify(draft), new Date().toISOString(), name);
+        return respond({ component: { name, title: draft.title ?? current.title, description: draft.description ?? current.description, draft, published: false } });
+      }
+      if (name && action === "publish" && request.method === "POST") {
+        const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
+        if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        if (!current.draft) return respond({ error: "Save a draft before publishing.", code: "COMPONENT_DRAFT_REQUIRED" }, 409);
+        const draft = JSON.parse(current.draft) as { title?: string; description?: string; source?: unknown };
+        db.query("UPDATE local_components SET title=?,description=?,source_json=?,draft_json=NULL,published=1,updated_at=? WHERE name=?")
+          .run(draft.title ?? current.title, draft.description ?? current.description, draft.source ? JSON.stringify(draft.source) : null, new Date().toISOString(), name);
+        return respond({ component: { name, title: draft.title ?? current.title, description: draft.description ?? current.description, published: true } });
+      }
+    }
+    if (componentsPath) return respond({ error: "Organization not found.", code: "ORGANIZATION_NOT_FOUND" }, 404);
+
     const memoryMatch = path.match(/^\/api\/local\/v1\/threads\/([^/]+)\/memories$/);
     if (memoryMatch && request.method === "POST") {
       const threadId = decodeURIComponent(memoryMatch[1]);
@@ -627,45 +697,71 @@ export function createLocalApi(
         .run(userMessageId, threadId, runId, "user", userText, now);
       db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId);
 
+      const conversation = db.query("SELECT bot_ids AS botIds FROM local_conversations WHERE thread_id=?").get(threadId) as { botIds: string } | null;
+      const selectedBotIds = conversation ? JSON.parse(conversation.botIds) as string[] : ["personal-assistant"];
+      const availableBots = localBots(db);
+      const selectedBots = selectedBotIds.map((id) => availableBots.find((bot) => bot.id === id));
+      if (!selectedBots.length || selectedBots.some((bot) => !bot)) {
+        db.query("UPDATE runs SET status='failed' WHERE id=?").run(runId);
+        return respond({ error: "One or more Bots in this conversation no longer exist.", code: "BOT_NOT_FOUND" }, 409);
+      }
       const history = db.query("SELECT role,content FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT 20")
         .all(threadId).reverse() as ChatMessage[];
       const memories = findMemories(db, userText);
-      const system = [
-        "You are the assistant inside a self-hosted OpenBot installation.",
-        "Answer helpfully and accurately. If you are uncertain, say so. Never claim to have executed a tool or changed a system unless a tool result confirms it.",
-        memories.length ? "Relevant user-approved local memories:\n" + memories.map((memory) => "- " + memory.content).join("\n") : "",
-      ].filter(Boolean).join("\n\n");
-      const messages: ChatMessage[] = [{ role: "system", content: system }, ...history];
-
+      const sharedContext = [
+        "This is a local multi-Bot conversation. Bots take turns in the stored order.",
+        "Answer helpfully and accurately. State uncertainty. Never claim an action was performed unless an actual tool result confirms it.",
+        memories.length ? "Relevant user-approved local memories:\\n" + memories.map((memory) => "- " + memory.content).join("\\n") : "",
+      ].filter(Boolean).join("\\n\\n");
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           const encoder = new TextEncoder();
-          const send = (value: string) => controller.enqueue(encoder.encode(value));
-          const messageId = crypto.randomUUID();
-          let answer = "";
+          let closed = false;
+          const send = (value: string) => { if (!closed) controller.enqueue(encoder.encode(value)); };
           const abortController = new AbortController();
           request.signal.addEventListener("abort", () => abortController.abort(), { once: true });
           void (async () => {
-            send(event("RUN_STARTED", { threadId, runId }));
-            send(event("TEXT_MESSAGE_START", { messageId, role: "assistant" }));
+            send(event("RUN_STARTED", { threadId, runId, botIds: selectedBotIds }));
             try {
-              for await (const delta of modelDeltas(messages, config, fetcher, abortController.signal)) {
-                answer += delta;
-                send(event("TEXT_MESSAGE_CONTENT", { messageId, delta }));
+              let transcript = [...history];
+              for (let index = 0; index < selectedBots.length; index++) {
+                const bot = selectedBots[index]!;
+                if (abortController.signal.aborted) throw new DOMException("Run cancelled", "AbortError");
+                const messageId = crypto.randomUUID();
+                let answer = "";
+                const system = [
+                  sharedContext,
+                  `You are Bot "${bot.name}" in this conversation.`,
+                  bot.title ? `Purpose: ${bot.title}` : "",
+                  bot.roleDescription ? `Role: ${bot.roleDescription}` : "",
+                  bot.instructions ? `Bot-specific instructions:\\n${bot.instructions}` : "",
+                  index > 0 ? "Build on previous Bots' answers. Add distinct expertise; avoid repeating them." : "Provide the first response to the user's request.",
+                  "Do not invent delegation, tool execution, or results.",
+                ].filter(Boolean).join("\\n\\n");
+                send(event("TEXT_MESSAGE_START", { messageId, role: "assistant", botId: bot.id, botName: bot.name, sequence: index }));
+                for await (const delta of modelDeltas([{ role: "system", content: system }, ...transcript], config, fetcher, abortController.signal)) {
+                  answer += delta;
+                  send(event("TEXT_MESSAGE_CONTENT", { messageId, delta, botId: bot.id }));
+                }
+                if (!answer.trim()) throw new Error(`Bot "${bot.name}" returned no text. Check Chat Completions support.`);
+                const completedAt = new Date().toISOString();
+                db.query("INSERT INTO messages(id,thread_id,run_id,role,content,created_at,bot_id) VALUES(?,?,?,?,?,?,?)")
+                  .run(messageId, threadId, runId, "assistant", answer, completedAt, bot.id);
+                db.query("UPDATE local_conversations SET last_message=?,last_message_bot_id=?,last_message_at=?,updated_at=? WHERE thread_id=?")
+                  .run(answer.slice(0, 4000), bot.id, completedAt, completedAt, threadId);
+                transcript = [...transcript, { role: "assistant", content: answer }];
+                send(event("TEXT_MESSAGE_END", { messageId, botId: bot.id }));
               }
-              if (!answer.trim()) throw new Error("The local model returned no text. Check that the selected model supports Chat Completions.");
               const completedAt = new Date().toISOString();
-              db.query("INSERT INTO messages(id,thread_id,run_id,role,content,created_at) VALUES(?,?,?,?,?,?)")
-                .run(messageId, threadId, runId, "assistant", answer, completedAt);
               db.query("UPDATE runs SET status='completed' WHERE id=?").run(runId);
               db.query("UPDATE threads SET updated_at=? WHERE id=?").run(completedAt, threadId);
-              send(event("TEXT_MESSAGE_END", { messageId }));
-              send(event("RUN_FINISHED", { threadId, runId }));
+              send(event("RUN_FINISHED", { threadId, runId, botIds: selectedBotIds }));
             } catch (error) {
               const message = error instanceof Error ? error.message : "Unknown local model error";
               db.query("UPDATE runs SET status='failed' WHERE id=?").run(runId);
-              send(event("RUN_ERROR", { message, code: "LOCAL_MODEL_ERROR" }));
+              send(event("RUN_ERROR", { message, code: error instanceof DOMException && error.name === "AbortError" ? "RUN_CANCELLED" : "LOCAL_MODEL_ERROR" }));
             } finally {
+              closed = true;
               controller.close();
             }
           })();
