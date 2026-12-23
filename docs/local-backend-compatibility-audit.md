@@ -37,15 +37,16 @@ This audit records the actual integration boundary that must be replaced to run 
 
 A local runtime endpoint alone is not full OpenBot parity. The existing frontend also calls the OpenBot REST APIs and realtime services. A feature is complete only when its browser flow, backend authorization, persistence, restart behaviour and automated regression tests work without contacting CopilotKit Intelligence or another hosted service.
 
-## Current verified status
+## Current implementation status
 
-- The standalone `local-backend` chat, SQLite persistence, manual memory endpoint and local model streaming are an initial vertical slice.
-- The official CopilotKit v2 multi-route runtime is now mounted at `/api/copilotkit` in the local Bun backend. The existing `CopilotProvider` has an opt-in `VITE_OPENBOT_LOCAL_BACKEND_URL` override; its default route remains unchanged.
-- `useBotThread` can create and validate threads against local SQLite, and `thread-messages.ts` can restore full, incremental and older-page history from the local history API.
-- Runtime transcripts are persisted to SQLite through the runtime's after-request middleware.
-- This wires agent discovery and AG-UI run transport plus the conversation thread/history subpath, but does not replace the existing OpenBot API client or authenticated application bootstrap.
-- It does not yet implement the full runtime contract, Bot management, MCP execution, approvals, computer/browser services, artifact services, or the other OpenBot API domains.
-- Focused tests now include CopilotKit `/info` discovery and route delegation, but they have not been executed in this editing environment. Frontend typecheck/build, Windows startup and real Foundry Local inference also remain unverified. Do not describe the branch as production-ready until these gates pass.
+- The local Bun backend serves the official CopilotKit v2 runtime at `/api/copilotkit`, backed by the configured OpenAI-compatible local model endpoint.
+- The existing app can opt into the local runtime and SQLite thread-history APIs through `app/.env.local`. Its Vite `/api` proxy can target the local backend port with `SERVER_PORT=3210`.
+- The local personal-edition profile and deployment APIs let the existing auth guard use a single local owner identity without a hosted identity provider.
+- The initial REST compatibility surface now includes Bot list/detail/create, single-Bot conversation create/list/read, and conversation-thread create/check. Conversations have SQLite records linked to their thread IDs, and runtime transcript persistence updates the conversation preview.
+- Local Bot IDs are registered with the CopilotKit runtime so newly created local Bots can resolve to the local model agent.
+- The local backend tests cover these routes and persistence paths. GitHub Actions also typechecks the backend and app; the current run must be checked before claiming those new gates passed.
+- This is not full OpenBot parity. Bot update/delete, skills, approvals, attachments, computer/browser services, MCP execution, artifacts, websocket events, and many other REST APIs remain unimplemented. Multi-Bot group conversations are explicitly refused. The current local agent provides model chat, not the full server-side tool execution stack.
+- A passing CI run does not establish a successful Windows startup or real Foundry Local inference test. Those still need to be run on the target machine.
 
 ## First implementation gate
 
