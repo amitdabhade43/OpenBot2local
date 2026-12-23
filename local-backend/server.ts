@@ -10,6 +10,7 @@ type LocalConfig = {
 };
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+type SqlBinding = string | number | bigint | boolean | null | Uint8Array;
 
 const DEFAULT_CONFIG: LocalConfig = {
   modelBaseUrl: process.env.LOCAL_LLM_BASE_URL ?? "http://127.0.0.1:52072/v1",
@@ -233,7 +234,7 @@ function findMemories(db: Database, input: string, limit = 5, threadId?: string,
   const terms = [...new Set(input.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [])].slice(0, 12);
   if (!terms.length) return [] as { content: string; id?: string; title?: string | null }[];
   const scopeParts = ["scope IN ('default','global')"];
-  const scopeArgs: unknown[] = [];
+  const scopeArgs: SqlBinding[] = [];
   if (threadId) { scopeParts.push("thread_id=?"); scopeArgs.push(threadId); }
   if (botIds.length) { scopeParts.push("bot_id IN (" + botIds.map(() => "?").join(",") + ")"); scopeArgs.push(...botIds); }
   if (conversationId) { scopeParts.push("conversation_id=?"); scopeArgs.push(conversationId); }
@@ -887,7 +888,7 @@ export function createLocalApi(
         const body = await request.json().catch(() => null) as Record<string, unknown> | null;
         if (!body || !Object.keys(body).length || Object.keys(body).some((key) => !["content","title","tags","pinned","archived"].includes(key)))
           return respond({ error: "Unsupported or empty memory update.", code: "INVALID_MEMORY" }, 400);
-        const updates: string[] = [], values: unknown[] = [];
+        const updates: string[] = [], values: SqlBinding[] = [];
         if ("content" in body) { if (typeof body.content !== "string" || !body.content.trim() || body.content.length > 4000) return respond({ error: "Invalid memory content.", code: "INVALID_MEMORY" }, 400); updates.push("content=?"); values.push(body.content.trim()); }
         if ("title" in body) { if (body.title !== null && (typeof body.title !== "string" || body.title.length > 160)) return respond({ error: "Invalid memory title.", code: "INVALID_MEMORY" }, 400); updates.push("title=?"); values.push(body.title); }
         if ("tags" in body) { if (!Array.isArray(body.tags) || body.tags.length > 20 || body.tags.some((tag) => typeof tag !== "string" || tag.length > 40)) return respond({ error: "Invalid memory tags.", code: "INVALID_MEMORY" }, 400); updates.push("tags_json=?"); values.push(JSON.stringify(body.tags)); }
@@ -906,7 +907,7 @@ export function createLocalApi(
 
     const memorySearch = path.match(/^\/api\/local\/v1\/memories\/search$/);
     if (memorySearch && request.method === "POST") {
-      const body = await request.json().catch(() => null) as { query?: string; threadId?: string; botIds?: string[]; limit?: number } | null;
+      const body = await request.json().catch(() => null) as { query?: string; threadId?: string; botIds?: string[]; conversationId?: string; limit?: number } | null;
       if (!body || typeof body.query !== "string" || !body.query.trim()) return respond({ error: "A non-empty query is required.", code: "INVALID_MEMORY_QUERY" }, 400);
       const limit = Math.max(1, Math.min(50, Number(body.limit ?? 10) || 10));
       return respond({ memories: findMemories(db, body.query, limit, body.threadId, body.botIds ?? [], body.conversationId) });
@@ -1044,7 +1045,7 @@ export function createLocalApi(
       if (claimed.changes !== 1) return respond({ error: "Approval has already been decided.", code: "APPROVAL_ALREADY_DECIDED" }, 409);
       if (body.decision === "reject") {
         db.query("INSERT INTO local_tool_audit(id,bot_id,thread_id,tool_name,arguments_json,outcome,approval_id,created_at) VALUES(?,?,?,?,?,'rejected',?,?)")
-          .run(crypto.randomUUID(), approval.bot_id, approval.thread_id, approval.tool_name, JSON.stringify(args), id, now);
+           .run(crypto.randomUUID(), String(approval.bot_id), typeof approval.thread_id === "string" ? approval.thread_id : null, String(approval.tool_name), JSON.stringify(args), id, now);
         return respond({ approval: { id, status: "rejected", decidedAt: now } });
       }
       let result: unknown;
@@ -1053,13 +1054,13 @@ export function createLocalApi(
           if (typeof args.content !== "string" || !args.content.trim() || args.content.length > 4000) throw new Error("Invalid memory content.");
           const memoryId = crypto.randomUUID();
           db.query("INSERT INTO memories(id,scope,content,title,thread_id,bot_id,tags_json,created_at,updated_at,source) VALUES(?,'global',?,?,?,?, '[]',?,?, 'approved-tool')")
-            .run(memoryId, args.content.trim(), typeof args.title === "string" ? args.title.slice(0,160) : null, approval.thread_id, approval.bot_id, now, now);
+             .run(memoryId, args.content.trim(), typeof args.title === "string" ? args.title.slice(0,160) : null, typeof approval.thread_id === "string" ? approval.thread_id : null, String(approval.bot_id), now, now);
           try { db.query("INSERT INTO memories_fts(id,content) VALUES(?,?)").run(memoryId, args.content.trim()); } catch {}
           result = { memoryId, saved: true };
         } else throw new Error("This approval action is not implemented.");
         db.query("UPDATE local_tool_approvals SET status='executed',decided_at=?,result_json=? WHERE id=?").run(now, JSON.stringify(result), id);
         db.query("INSERT INTO local_tool_audit(id,bot_id,thread_id,tool_name,arguments_json,outcome,approval_id,result_json,created_at) VALUES(?,?,?,?,?,'executed',?,?,?)")
-          .run(crypto.randomUUID(), approval.bot_id, approval.thread_id, approval.tool_name, JSON.stringify(args), id, JSON.stringify(result), now);
+           .run(crypto.randomUUID(), String(approval.bot_id), typeof approval.thread_id === "string" ? approval.thread_id : null, String(approval.tool_name), JSON.stringify(args), id, JSON.stringify(result), now);
         return respond({ approval: { id, status: "executed", result } });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Approved action failed.";
