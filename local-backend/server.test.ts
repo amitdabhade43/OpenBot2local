@@ -104,6 +104,47 @@ describe("OpenBot local backend", () => {
     expect(await listed.json()).toHaveLength(1);
   });
 
+  it("serves persisted messages using the OpenBot history and pagination shape", async () => {
+    const { handler, db } = setup();
+    persistCopilotMessages(db, "history-thread", "history-run", [
+      { id: "history-user-1", role: "user", content: "First question" },
+      { id: "history-assistant-1", role: "assistant", content: "First answer" },
+      { id: "history-user-2", role: "user", content: "Second question" },
+      { id: "history-assistant-2", role: "assistant", content: "Second answer" },
+    ]);
+
+    const full = await handler(new Request("http://localhost/api/local/v1/threads/history-thread/messages"));
+    const fullBody = await full.json() as { messages: { id: string }[] };
+    expect(fullBody.messages.map((message) => message.id)).toEqual([
+      "history-user-1",
+      "history-assistant-1",
+      "history-user-2",
+      "history-assistant-2",
+    ]);
+
+    const after = await handler(new Request(
+      "http://localhost/api/local/v1/threads/history-thread/messages?after=history-assistant-1",
+    ));
+    const afterBody = await after.json() as { messages: { id: string }[]; after: { found: boolean } };
+    expect(afterBody.after.found).toBe(true);
+    expect(afterBody.messages.map((message) => message.id)).toEqual([
+      "history-user-2",
+      "history-assistant-2",
+    ]);
+
+    const before = await handler(new Request(
+      "http://localhost/api/local/v1/threads/history-thread/messages?before=history-user-2&limit=1",
+    ));
+    const beforeBody = await before.json() as {
+      messages: { id: string }[];
+      before: { found: boolean };
+      page: { hasOlder: boolean; olderThan?: string };
+    };
+    expect(beforeBody.before.found).toBe(true);
+    expect(beforeBody.messages.map((message) => message.id)).toEqual(["history-assistant-1"]);
+    expect(beforeBody.page).toMatchObject({ hasOlder: true, olderThan: "history-assistant-1" });
+  });
+
   it("streams a local model answer and injects relevant saved memory", async () => {
     let submittedMessages: { role: string; content: string }[] = [];
     const mockFetch: typeof fetch = async (_input, init) => {
