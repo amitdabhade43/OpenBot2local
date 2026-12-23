@@ -7,6 +7,8 @@ This is the first source-available backend component for the fully local edition
 - Local SQLite database for threads, messages, runs and explicitly saved memories.
 - OpenAI-compatible streaming chat completions against a local model endpoint.
 - The official CopilotKit v2 multi-route runtime at `/api/copilotkit`, using the installed `@copilotkit/runtime` SDK and AG-UI protocol.
+- Existing app conversation thread creation, validation and transcript reads can use the local SQLite API when local runtime mode is enabled.
+- CopilotKit run transcripts are persisted in SQLite and can be read back through the local history API.
 - A separate compatibility chat API that streams OpenAI-compatible completions over SSE.
 - Relevant saved memories are added to the model's system context.
 - Binds to loopback by default; no remote listener or cloud dependency.
@@ -35,7 +37,7 @@ LOCAL_LLM_TIMEOUT_MS=120000
 
 Use the exact model ID returned by `GET http://127.0.0.1:52072/v1/models`; Foundry Local's installed model ID may differ from the friendly model name. For Ollama, use `http://127.0.0.1:11434/v1` and the exact model name shown by `ollama list`. If using your LAN LiteLLM gateway, set `LOCAL_LLM_BASE_URL` to its `/v1` URL and `LOCAL_LLM_MODEL` to the configured alias. The API key can be a placeholder if the local server does not validate it.
 
-## Connect the existing app's CopilotKit provider\n\nThe existing app can target the local CopilotKit runtime without changing its default hosted/deployment route:\n\n1. Copy `app/.env.local.example` to `app/.env.local`.\n2. Keep `VITE_OPENBOT_LOCAL_BACKEND_URL=http://127.0.0.1:3210/api/copilotkit`.\n3. Start the local backend as described below.\n4. Start the app from the repository root with `bun run dev` and open `http://localhost:3010`.\n\nThe local backend allows credentialed browser requests from the default Vite origin on port 3010. If you change `APP_PORT`, update the explicit origin allow-list in `local-backend/server.ts` before using a different origin. The local runtime is multi-route: it exposes `/api/copilotkit/info` and the agent run/connect/stop routes expected by the installed v2 provider. It uses `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`, and explicitly selects Chat Completions for local OpenAI-compatible servers.\n\nThis only switches the CopilotKit runtime connection. The authenticated OpenBot app still calls the existing OpenBot REST APIs for sign-in, organizations, Bot records, thread creation and other screens. Those API domains are not replaced by this runtime, so the full application is not yet a standalone local deployment. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.\n\n## Start on Windows
+## Connect the existing app's CopilotKit provider\n\nThe existing app can target the local CopilotKit runtime without changing its default hosted/deployment route:\n\n1. Copy `app/.env.local.example` to `app/.env.local`.\n2. Keep `VITE_OPENBOT_LOCAL_BACKEND_URL=http://127.0.0.1:3210/api/copilotkit`.\n3. Start the local backend as described below.\n4. Start the app from the repository root with `bun run dev` and open `http://localhost:3010`.\n\nThe local backend allows credentialed browser requests from the default Vite origin on port 3010. If you change `APP_PORT`, update the explicit origin allow-list in `local-backend/server.ts` before using a different origin. The local runtime is multi-route: it exposes `/api/copilotkit/info` and the agent run/connect/stop routes expected by the installed v2 provider. It uses `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`, and explicitly selects Chat Completions for local OpenAI-compatible servers.\n\nThis switches the CopilotKit runtime and the Bot conversation thread/history calls to local SQLite. The authenticated OpenBot app still calls the existing OpenBot REST APIs for sign-in, organizations, Bot records, agent discovery, deployment capabilities and many other screens. Those API domains are not replaced by this runtime, so the full application is not yet a standalone local deployment. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.\n\n## Start on Windows
 
 From PowerShell at the repository root:
 
@@ -89,7 +91,7 @@ Run the focused tests with:
 bun run local:backend:test
 ```
 
-The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery and route delegation. The runtime discovery test does not call the model; a real agent run still requires the configured model endpoint.
+The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery and route delegation, runtime transcript persistence, and full/incremental/older-page transcript reads. The runtime discovery test does not call the model; a real agent run still requires the configured model endpoint.
 
 ## Security and current limitations
 
