@@ -361,6 +361,60 @@ export function createLocalApi(
       return bot ? respond({ bot }) : respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
     }
 
+    const organizationConversations = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations$/);
+    if (organizationConversations && (request.method === "GET" || request.method === "POST")) {
+      if (decodeURIComponent(organizationConversations[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => null) as { botIds?: unknown; group?: boolean; run?: unknown } | null;
+        const botIds = Array.isArray(body?.botIds) ? body.botIds.filter((id): id is string => typeof id === "string" && id.trim() !== "") : [];
+        if (botIds.length !== 1 || new Set(botIds).size !== 1 || body?.group === true || body?.run !== undefined) {
+          return respond({ error: "The local runtime currently supports one Bot per conversation and starts the first run separately.", code: "LOCAL_CONVERSATION_NOT_SUPPORTED" }, 501);
+        }
+        const bot = localBots(db).find((candidate) => candidate.id === botIds[0]);
+        if (!bot) return respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
+        const id = "conversation_" + crypto.randomUUID();
+        const threadId = crypto.randomUUID();
+        const now = new Date().toISOString();
+        db.query("INSERT INTO threads(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(threadId, "New conversation", now, now);
+        db.query("INSERT INTO local_conversations(id,thread_id,bot_ids,name,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id, threadId, JSON.stringify(botIds), bot.name, now, now);
+        const row = getLocalConversation(db, id);
+        if (!row) return respond({ error: "Conversation could not be created.", code: "LOCAL_STORAGE_ERROR" }, 500);
+        return respond({ conversation: localConversation(row) }, 201);
+      }
+      const botId = url.searchParams.get("botId");
+      const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const requestedLimit = Number(url.searchParams.get("limit") ?? 50);
+      const limit = Number.isInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 200) : 50;
+      let rows = db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations ORDER BY pinned DESC,updated_at DESC,id DESC").all() as LocalConversationRow[];
+      if (botId) rows = rows.filter((row) => (JSON.parse(row.botIds) as string[]).includes(botId));
+      if (query) rows = rows.filter((row) => [row.name,row.summary ?? "",row.opening ?? "",row.lastMessage ?? ""].join(" ").toLowerCase().includes(query));
+      return respond({ conversations: rows.slice(0, limit).map(localConversationSummary), nextCursor: null });
+    }
+
+    const conversationDetail = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations\/([^/]+)$/);
+    if (conversationDetail && request.method === "GET") {
+      if (decodeURIComponent(conversationDetail[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      const row = getLocalConversation(db, decodeURIComponent(conversationDetail[2]));
+      if (!row) return respond({ error: "Conversation not found", code: "CONVERSATION_NOT_FOUND" }, 404);
+      return respond({ conversation: localConversation(row) });
+    }
+
+    const threadCreate = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversation-threads$/);
+    if (threadCreate && request.method === "POST") {
+      if (decodeURIComponent(threadCreate[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      const threadId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      db.query("INSERT INTO threads(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(threadId, "New conversation", now, now);
+      return respond({ threadId });
+    }
+
+    const threadStatus = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversation-threads\/([^/]+)$/);
+    if (threadStatus && request.method === "GET") {
+      if (decodeURIComponent(threadStatus[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      const threadId = decodeURIComponent(threadStatus[2]);
+      return respond({ known: !!db.query("SELECT id FROM threads WHERE id=?").get(threadId) });
+    }
+
     if (path === "/api/local/v1/threads" && request.method === "POST") {
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
