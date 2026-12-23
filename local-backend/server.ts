@@ -114,7 +114,10 @@ function localBots(db: Database): ReturnType<typeof localBot>[] {
       systemOwned: true, mine: false, canManage: true, packageBotId: "personal-assistant",
       instructions: "You are the user's personal assistant. Be helpful, practical, and honest. Use only capabilities actually available in this local installation.",
     }),
-    ...rows.map((row) => localBot(row)),
+    ...rows.map((row) => localBot({
+      ...row,
+      ...(row.instructions === null ? {} : { instructions: row.instructions }),
+    })),
   ];
 }
 
