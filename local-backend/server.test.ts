@@ -638,4 +638,54 @@ describe("OpenBot local backend", () => {
     expect(db.query("SELECT outcome FROM local_tool_audit").get()).toEqual({ outcome: "executed" });
   });
 
+  it("persists run events and replays them to a reconnecting SSE client", async () => {
+    const fetcher: typeof fetch = async () => new Response(
+      'data: {"choices":[{"delta":{"content":"Durable answer"}}]}\\n\\ndata: [DONE]\\n\\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+    const { handler, db } = setup(fetcher);
+    const thread = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
+    const { id: threadId } = await thread.json() as { id: string };
+    const started = await handler(new Request("http://localhost/api/local/v1/threads/" + threadId + "/runs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runId: "durable-run-1", messages: [{ role: "user", content: "Please answer." }] }),
+    }));
+    expect(started.status).toBe(200);
+    const liveText = await started.text();
+    expect(liveText).toContain("RUN_STARTED");
+    expect(liveText).toContain("Durable answer");
+    expect(liveText).toContain("RUN_FINISHED");
+    const status = await handler(new Request("http://localhost/api/local/v1/runs/durable-run-1"));
+    expect(await status.json()).toMatchObject({ run: { status: "completed", lastEventId: expect.any(Number) } });
+    const replay = await handler(new Request("http://localhost/api/local/v1/runs/durable-run-1/events", { headers: { "Last-Event-ID": "1" } }));
+    const replayText = await replay.text();
+    expect(replay.headers.get("Content-Type")).toContain("text/event-stream");
+    expect(replayText).toContain("Durable answer");
+    expect(replayText).toContain("RUN_FINISHED");
+    expect(replayText).not.toContain("RUN_STARTED");
+    expect(db.query("SELECT COUNT(*) AS count FROM run_events WHERE run_id=?").get("durable-run-1")).toMatchObject({ count: 5 });
+  });
+
+  it("cancels an active run and records a durable cancelled status", async () => {
+    let observedAbort = false;
+    const fetcher: typeof fetch = (_input, init) => new Promise((_resolve, reject) => {
+      const signal = init?.signal;
+      signal?.addEventListener("abort", () => { observedAbort = true; reject(new DOMException("Aborted", "AbortError")); }, { once: true });
+    });
+    const { handler, db } = setup(fetcher);
+    const thread = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
+    const { id: threadId } = await thread.json() as { id: string };
+    const response = await handler(new Request("http://localhost/api/local/v1/threads/" + threadId + "/runs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runId: "cancel-run-1", messages: [{ role: "user", content: "Start then cancel." }] }),
+    }));
+    const cancel = await handler(new Request("http://localhost/api/local/v1/runs/cancel-run-1/cancel", { method: "POST" }));
+    expect(cancel.status).toBe(202);
+    await response.text();
+    expect(observedAbort).toBe(true);
+    expect(db.query("SELECT status FROM runs WHERE id=?").get("cancel-run-1")).toEqual({ status: "cancelled" });
+    const duplicate = await handler(new Request("http://localhost/api/local/v1/runs/cancel-run-1/cancel", { method: "POST" }));
+    expect(duplicate.status).toBe(409);
+  });
+
 });
