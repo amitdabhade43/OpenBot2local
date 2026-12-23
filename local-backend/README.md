@@ -126,3 +126,12 @@ The tests cover the local page, health, thread and memory persistence, memory co
 - Tool calling and computer/MCP execution are not implemented in this first slice. The assistant is instructed not to claim it executed tools.
 - The existing CopilotKit provider now has an opt-in runtime URL override, but the other OpenBot API domains and authenticated app startup are not replaced.
 - GitHub Actions runs the Bun backend tests, a dedicated local-backend TypeScript check, and the app typecheck. A passing CI run does not replace a Windows smoke test with your actual Foundry Local model endpoint.
+
+
+## Bot and conversation management
+
+The local REST compatibility layer supports creating, listing, reading, partially updating, and deleting user-created local Bots. Updating a Bot's name, title, role description, or visibility refreshes its local runtime agent. The built-in Personal Assistant is protected from modification and deletion. Deleting a custom Bot removes it from Bot discovery and runtime registration; existing conversation transcripts remain stored and are marked inactive.
+
+Single-Bot conversations support create, list, read, rename, pin/unpin, mark-read position, and delete. Deleting a conversation also deletes its local thread and transcript. The `discardFailedStart=true` option is stricter: it only removes an empty conversation. Changing a conversation's Bot and multi-Bot group conversations are not yet supported.
+
+These are local-mode capabilities, not a claim of full OpenBot API parity. Generative UI remains disabled until the local implementation supports validated structured UI output and the full interaction lifecycle.
