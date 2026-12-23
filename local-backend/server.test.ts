@@ -407,4 +407,79 @@ describe("OpenBot local backend", () => {
     const second = await send();
     expect(second.status).toBe(409);
   });
+
+  it("runs a group conversation sequentially and persists Bot attribution", async () => {
+    let calls = 0;
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      const answer = calls === 1 ? "First specialist response." : "Second specialist builds on the first.";
+      return new Response(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\\n\\n` + "data: [DONE]\\n\\n",
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    };
+    const { handler, db } = setup(mockFetch);
+    const createdBot = await handler(new Request("http://localhost/api/v2/organizations/default/bots", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Second Specialist", title: "Independent review", roleDescription: "Review the first answer critically.", visibility: "private" }),
+    }));
+    const { bot } = await createdBot.json() as { bot: { id: string } };
+    const createdConversation = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: ["personal-assistant", bot.id], group: true }),
+    }));
+    expect(createdConversation.status).toBe(201);
+    const { conversation } = await createdConversation.json() as { conversation: { id: string; threadId: string; botIds: string[] } };
+    expect(conversation.botIds).toEqual(["personal-assistant", bot.id]);
+    const response = await handler(new Request(`http://localhost/api/local/v1/threads/${conversation.threadId}/runs`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runId: "group-run-1", messages: [{ role: "user", content: "Review this design." }] }),
+    }));
+    const stream = await response.text();
+    expect(response.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(stream).toContain('"botId":"personal-assistant"');
+    expect(stream).toContain(`"botId":"${bot.id}"`);
+    expect(stream).toContain('"type":"RUN_FINISHED"');
+    const persisted = db.query("SELECT role,content,bot_id AS botId FROM messages WHERE thread_id=? ORDER BY rowid").all(conversation.threadId);
+    expect(persisted).toEqual([
+      { role: "user", content: "Review this design.", botId: null },
+      { role: "assistant", content: "First specialist response.", botId: "personal-assistant" },
+      { role: "assistant", content: "Second specialist builds on the first.", botId: bot.id },
+    ]);
+  });
+
+  it("announces, drafts and publishes locally registered UI components", async () => {
+    const { handler, db } = setup();
+    const base = "http://localhost/api/v2/organizations/default/components";
+    const announce = await handler(new Request(base + "/announce", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ components: [{ name: "showSummaryCard", title: "Summary card", kind: "card", description: "Show a concise summary." }] }),
+    }));
+    expect(announce.status).toBe(200);
+    expect(await announce.json()).toMatchObject({ components: [{ name: "showSummaryCard", kind: "card" }] });
+    const listed = await handler(new Request(base));
+    expect(await listed.json()).toMatchObject({ components: [{ name: "showSummaryCard", published: 1 }] });
+    const draft = await handler(new Request(base + "/showSummaryCard/draft", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Updated summary", description: "A locally edited summary component.", source: { html: "<div>summary</div>", css: "", jsFunctions: "", argumentSchema: { type: "object" }, sampleArguments: {} } }),
+    }));
+    expect(draft.status).toBe(200);
+    expect(await draft.json()).toMatchObject({ component: { published: false, title: "Updated summary" } });
+    const publish = await handler(new Request(base + "/showSummaryCard/publish", { method: "POST" }));
+    expect(publish.status).toBe(200);
+    expect(await publish.json()).toMatchObject({ component: { published: true, title: "Updated summary" } });
+    expect(db.query("SELECT published,draft_json FROM local_components WHERE name=?").get("showSummaryCard")).toEqual({ published: 1, draft_json: null });
+  });
+
+  it("rejects malformed component announcements without persisting partial data", async () => {
+    const { handler, db } = setup();
+    const response = await handler(new Request("http://localhost/api/v2/organizations/default/components/announce", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ components: [{ name: "@unsafe", title: "Unsafe", kind: "card", description: "No" }] }),
+    }));
+    expect(response.status).toBe(400);
+    expect(db.query("SELECT COUNT(*) AS count FROM local_components").get()).toEqual({ count: 0 });
+  });
+
 });
