@@ -238,7 +238,7 @@ function findMemories(db: Database, input: string, limit = 5, threadId?: string,
   const scopeArgs = threadId ? [threadId, ...botIds] : [];
   const match = terms.map((term) => '"' + term.replace(/"/g, '""') + '"').join(" OR ");
   try {
-    return db.query(`SELECT m.id,m.content,m.title FROM memories_fts f JOIN memories m ON m.id=f.id WHERE memories_fts MATCH ? AND m.archived=0 AND ${scopeSql} ORDER BY bm25(memories_fts),m.pinned DESC,m.updated_at DESC LIMIT ?`)
+    return db.query(`SELECT m.id,m.content,m.title FROM memories_fts JOIN memories m ON m.id=memories_fts.id WHERE memories_fts MATCH ? AND m.archived=0 AND ${scopeSql} ORDER BY bm25(memories_fts),m.pinned DESC,m.updated_at DESC LIMIT ?`)
       .all(match, ...scopeArgs, limit) as { id: string; content: string; title?: string | null }[];
   } catch {
     const clauses = terms.map(() => "lower(content) LIKE ?").join(" OR ");
@@ -989,8 +989,10 @@ export function createLocalApi(
       if (approval.status !== "pending") return respond({ error: "Approval has already been decided.", code: "APPROVAL_ALREADY_DECIDED" }, 409);
       const args = JSON.parse(String(approval.arguments_json)) as Record<string, unknown>;
       const now = new Date().toISOString();
+      const claimed = db.query("UPDATE local_tool_approvals SET status=?,decided_at=?,decision_reason=? WHERE id=? AND status='pending'")
+        .run(body.decision === "reject" ? "rejected" : "approved", now, body.reason?.slice(0,500) ?? null, id);
+      if (claimed.changes !== 1) return respond({ error: "Approval has already been decided.", code: "APPROVAL_ALREADY_DECIDED" }, 409);
       if (body.decision === "reject") {
-        db.query("UPDATE local_tool_approvals SET status='rejected',decided_at=?,decision_reason=? WHERE id=?").run(now, body.reason?.slice(0,500) ?? null, id);
         db.query("INSERT INTO local_tool_audit(id,bot_id,thread_id,tool_name,arguments_json,outcome,approval_id,created_at) VALUES(?,?,?,?,?,'rejected',?,?)")
           .run(crypto.randomUUID(), approval.bot_id, approval.thread_id, approval.tool_name, JSON.stringify(args), id, now);
         return respond({ approval: { id, status: "rejected", decidedAt: now } });
