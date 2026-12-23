@@ -414,7 +414,7 @@ describe("OpenBot local backend", () => {
       calls += 1;
       const answer = calls === 1 ? "First specialist response." : "Second specialist builds on the first.";
       return new Response(
-        `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\\n\\n` + "data: [DONE]\\n\\n",
+        `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\n` + "data: [DONE]\n\n",
         { headers: { "Content-Type": "text/event-stream" } },
       );
     };
