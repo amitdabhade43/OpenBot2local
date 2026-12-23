@@ -85,9 +85,11 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       name TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
       description TEXT NOT NULL, source_json TEXT, draft_json TEXT,
       published INTEGER NOT NULL DEFAULT 1, allowed_bot_ids TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      withheld_bot_ids TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
   `);
+  const componentColumns = db.query("PRAGMA table_info(local_components)").all() as { name: string }[];
+  if (!componentColumns.some((column) => column.name === "withheld_bot_ids")) db.exec("ALTER TABLE local_components ADD COLUMN withheld_bot_ids TEXT NOT NULL DEFAULT '[]'");
   const messageColumns = db.query("PRAGMA table_info(messages)").all() as { name: string }[];
   if (!messageColumns.some((column) => column.name === "bot_id")) db.exec("ALTER TABLE messages ADD COLUMN bot_id TEXT");
   const conversationColumns = db.query("PRAGMA table_info(local_conversations)").all() as { name: string }[];
@@ -623,9 +625,11 @@ export function createLocalApi(
           const now = new Date().toISOString();
           db.query("INSERT OR IGNORE INTO local_components(name,title,kind,description,published,allowed_bot_ids,created_at,updated_at) VALUES(?,?,?,?,1,'[]',?,?)")
             .run(value.name, value.title.trim(), value.kind, value.description.trim(), now, now);
-          added.push({ name: value.name, title: value.title.trim(), kind: value.kind, description: value.description.trim() });
+          const existing = db.query("SELECT name FROM local_components WHERE name=?").get(value.name);
+          if (existing) continue;
+          added.push(value.name);
         }
-        return respond({ components: added });
+        return respond({ added });
       }
       if (!name && request.method === "GET") {
         const rows = db.query("SELECT name,title,kind,description,published,allowed_bot_ids AS allowedBotIds,draft_json AS draft FROM local_components ORDER BY kind,title,name").all() as Record<string, unknown>[];
@@ -646,7 +650,7 @@ export function createLocalApi(
         const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
         if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
         const draft = { ...(current.draft ? JSON.parse(current.draft) : {}), ...body };
-        db.query("UPDATE local_components SET draft_json=?,updated_at=? WHERE name=?").run(JSON.stringify(draft), new Date().toISOString(), name);
+        db.query("UPDATE local_components SET draft_json=?,published=0,updated_at=? WHERE name=?").run(JSON.stringify(draft), new Date().toISOString(), name);
         return respond({ component: { name, title: draft.title ?? current.title, description: draft.description ?? current.description, draft, published: false } });
       }
       if (name && action === "publish" && request.method === "POST") {
@@ -657,6 +661,39 @@ export function createLocalApi(
         db.query("UPDATE local_components SET title=?,description=?,source_json=?,draft_json=NULL,published=1,updated_at=? WHERE name=?")
           .run(draft.title ?? current.title, draft.description ?? current.description, draft.source ? JSON.stringify(draft.source) : null, new Date().toISOString(), name);
         return respond({ component: { name, title: draft.title ?? current.title, description: draft.description ?? current.description, published: true } });
+      }
+    }
+    const botComponents = path.match(/^\/api\/v2\/organizations\/([^/]+)\/bots\/([^/]+)\/components(?:\/([^/]+)(?:\/(check|call))?)?$/);
+    if (botComponents && decodeURIComponent(botComponents[1]) === "default") {
+      const botId = decodeURIComponent(botComponents[2]);
+      const botExists = localBots(db).some((bot) => bot.id === botId);
+      if (!botExists) return respond({ error: "Bot not found.", code: "BOT_NOT_FOUND" }, 404);
+      const componentName = botComponents[3] ? decodeURIComponent(botComponents[3]) : null;
+      const action = botComponents[4] ?? null;
+      if (!componentName && request.method === "GET") {
+        const rows = db.query("SELECT name,description,withheld_bot_ids AS withheld FROM local_components WHERE published=1 ORDER BY name").all() as { name: string; description: string; withheld: string }[];
+        return respond({ components: rows.filter((row) => !(JSON.parse(row.withheld) as string[]).includes(botId)).map(({ name, description }) => ({ name, description })), nextCursor: null });
+      }
+      if (componentName && !action && ["PUT", "DELETE"].includes(request.method)) {
+        const row = db.query("SELECT withheld_bot_ids AS withheld FROM local_components WHERE name=?").get(componentName) as { withheld: string } | null;
+        if (!row) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        const withheld = new Set(JSON.parse(row.withheld) as string[]);
+        if (request.method === "DELETE") withheld.add(botId); else withheld.delete(botId);
+        db.query("UPDATE local_components SET withheld_bot_ids=?,updated_at=? WHERE name=?").run(JSON.stringify([...withheld]), new Date().toISOString(), componentName);
+        return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", ...cors } });
+      }
+      if (componentName && action === "check" && request.method === "POST") {
+        const row = db.query("SELECT published,withheld_bot_ids AS withheld FROM local_components WHERE name=?").get(componentName) as { published: number; withheld: string } | null;
+        const blocked = !row || row.published !== 1 || (JSON.parse(row.withheld) as string[]).includes(botId);
+        const body = await request.json().catch(() => ({})) as { functions?: unknown };
+        const functions = Array.isArray(body.functions) ? body.functions : [];
+        const allowed = !blocked && functions.length === 0;
+        return respond({ allowed, reason: allowed ? null : !row || row.published !== 1 ? "This component is not published." : blocked ? "This Bot is not allowed to draw this component." : "This local installation has no approved data functions for this component." });
+      }
+      if (componentName && action === "call" && request.method === "POST") {
+        const row = db.query("SELECT published,withheld_bot_ids AS withheld FROM local_components WHERE name=?").get(componentName) as { published: number; withheld: string } | null;
+        const blocked = !row || row.published !== 1 || (JSON.parse(row.withheld) as string[]).includes(botId);
+        return respond({ allowed: false, data: null, reason: blocked ? "This Bot cannot access this component." : "This local installation does not expose component data functions." });
       }
     }
     if (componentsPath) return respond({ error: "Organization not found.", code: "ORGANIZATION_NOT_FOUND" }, 404);
