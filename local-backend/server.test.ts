@@ -31,16 +31,21 @@ describe("OpenBot local backend", () => {
   });
 
   it("exposes the official CopilotKit v2 runtime info route without Intelligence", async () => {
+    const db = openLocalDatabase(":memory:");
+    databases.push(db);
     const runtime = createLocalCopilotRuntime({
       modelBaseUrl: "http://127.0.0.1:52072/v1",
       modelName: "test-model",
       apiKey: "local-only",
-    });
+    }, db);
+    runtime.registerAgent?.("custom-local-bot");
     const response = await runtime(new Request("http://localhost/api/copilotkit/info"));
     expect(response.status).toBe(200);
     const info = await response.json() as { agents?: Record<string, unknown> };
     expect(info.agents).toBeDefined();
     expect(info.agents).toHaveProperty("default");
+    expect(info.agents).toHaveProperty("personal-assistant");
+    expect(info.agents).toHaveProperty("custom-local-bot");
   });
 
   it("delegates CopilotKit subroutes to the configured runtime handler", async () => {
@@ -108,7 +113,7 @@ describe("OpenBot local backend", () => {
     const { handler, db } = setup();
     const initial = await handler(new Request("http://localhost/api/v2/organizations/default/bots"));
     expect(await initial.json()).toMatchObject({
-      bots: [{ id: "general-assistant", name: "General Assistant", systemOwned: true }],
+      bots: [{ id: "personal-assistant", name: "Personal Assistant", systemOwned: true, packageBotId: "personal-assistant", builtIn: true }],
       nextCursor: null,
     });
 
@@ -130,6 +135,47 @@ describe("OpenBot local backend", () => {
     });
   });
 
+  it("creates, lists and reads conversations through the existing v2 API", async () => {
+    const { handler, db } = setup();
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: ["personal-assistant"] }),
+    }));
+    expect(created.status).toBe(201);
+    const body = await created.json() as { conversation: { id: string; botIds: string[]; threadId: string; active: boolean } };
+    expect(body.conversation).toMatchObject({ botIds: ["personal-assistant"], active: true });
+    expect(db.query("SELECT id FROM threads WHERE id=?").get(body.conversation.threadId)).toBeTruthy();
+    persistCopilotMessages(db, body.conversation.threadId, "conversation-run-1", [
+      { id: "conversation-user-1", role: "user", content: "Summarize this project" },
+      { id: "conversation-assistant-1", role: "assistant", content: "This project is running locally." },
+    ]);
+    const listed = await handler(new Request("http://localhost/api/v2/organizations/default/conversations?botId=personal-assistant"));
+    const page = await listed.json() as { conversations: { id: string; opening: string; lastMessage: string; lastMessageBotId: string }[]; nextCursor: string | null };
+    expect(page.nextCursor).toBeNull();
+    expect(page.conversations).toMatchObject([{ id: body.conversation.id, opening: "Summarize this project", lastMessage: "This project is running locally.", lastMessageBotId: "personal-assistant" }]);
+    const detail = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + body.conversation.id));
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ conversation: { id: body.conversation.id, threadId: body.conversation.threadId } });
+  });
+
+  it("creates and validates app-managed local conversation threads", async () => {
+    const { handler } = setup();
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/conversation-threads", { method: "POST" }));
+    expect(created.status).toBe(200);
+    const body = await created.json() as { threadId: string };
+    const status = await handler(new Request("http://localhost/api/v2/organizations/default/conversation-threads/" + body.threadId));
+    expect(await status.json()).toEqual({ known: true });
+    const missing = await handler(new Request("http://localhost/api/v2/organizations/default/conversation-threads/not-a-thread"));
+    expect(await missing.json()).toEqual({ known: false });
+  });
+
+  it("returns the local personal Bot detail by its existing v2 API path", async () => {
+    const { handler } = setup();
+    const response = await handler(new Request("http://localhost/api/v2/organizations/default/bots/personal-assistant"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ bot: { id: "personal-assistant", instructions: expect.any(String), builtIn: true } });
+  });
   it("does not expose local personal-edition data under an unknown organization", async () => {
     const { handler } = setup();
     const response = await handler(new Request("http://localhost/api/v2/organizations/not-default/bots"));
