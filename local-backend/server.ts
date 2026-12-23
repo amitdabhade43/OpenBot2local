@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
+import { createLocalCopilotRuntime } from "./copilotkit-runtime";
 
 type LocalConfig = {
   modelBaseUrl: string;
@@ -141,6 +142,7 @@ export function createLocalApi(
   db: Database,
   config: LocalConfig = DEFAULT_CONFIG,
   fetcher: typeof fetch = fetch,
+  copilotRuntime?: (request: Request) => Promise<Response>,
 ) {
   return async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -154,6 +156,17 @@ export function createLocalApi(
       "Vary": "Origin",
     } : {};
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+
+    // The existing OpenBot frontend speaks the CopilotKit v2 multi-route protocol.
+    // Delegate its complete /info, agent run/connect/stop subtree to the official
+    // runtime rather than approximating AG-UI events in the standalone chat API.
+    if (path === "/api/copilotkit" || path.startsWith("/api/copilotkit/")) {
+      if (!copilotRuntime) return json({ error: "Local CopilotKit runtime is not configured." }, 503);
+      const response = await copilotRuntime(request);
+      const headers = new Headers(response.headers);
+      for (const [key, value] of Object.entries(cors)) headers.set(key, value);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
     const respond = (data: unknown, status = 200) => {
       const result = json(data, status);
       const headers = new Headers(result.headers);
@@ -286,7 +299,12 @@ export function createLocalApi(
 
 if (import.meta.main) {
   const db = openLocalDatabase();
-  const handler = createLocalApi(db);
+  const runtime = createLocalCopilotRuntime({
+    modelBaseUrl: DEFAULT_CONFIG.modelBaseUrl,
+    modelName: DEFAULT_CONFIG.modelName,
+    apiKey: DEFAULT_CONFIG.apiKey,
+  });
+  const handler = createLocalApi(db, DEFAULT_CONFIG, fetch, runtime);
   const port = Number(process.env.LOCAL_BACKEND_PORT ?? 3210);
   const host = process.env.LOCAL_BACKEND_HOST ?? "127.0.0.1";
   Bun.serve({ port, hostname: host, fetch: handler });
