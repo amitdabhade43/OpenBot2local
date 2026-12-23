@@ -330,20 +330,19 @@ export function createLocalApi(
     if (botsMatch && (request.method === "GET" || request.method === "POST")) {
       if (decodeURIComponent(botsMatch[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
       if (request.method === "POST") {
-        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string; instructions?: string } | null;
+        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string } | null;
         const name = body?.name?.trim();
         const title = body?.title?.trim() ?? "";
         const roleDescription = body?.roleDescription?.trim() ?? "";
         const visibility = body?.visibility ?? "private";
-        const instructions = body?.instructions?.trim();
-        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || (instructions?.length ?? 0) > 20_000 || !["private", "public"].includes(visibility)) {
+        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || !["private", "public"].includes(visibility)) {
           return respond({ error: "A valid Bot name, title, role description and visibility are required.", code: "INVALID_BOT" }, 400);
         }
         const id = "agent_" + crypto.randomUUID();
         db.query("INSERT INTO local_bots(id,name,title,role_description,visibility,instructions,created_at) VALUES(?,?,?,?,?,?,?)")
-          .run(id, name, title, roleDescription, visibility, instructions ?? null, new Date().toISOString());
+          .run(id, name, title, roleDescription, visibility, null, new Date().toISOString());
         copilotRuntime?.registerAgent?.(id);
-        return respond({ bot: localBot({ id, name, title, roleDescription, visibility, ...(instructions === undefined ? {} : { instructions }) }) }, 201);
+        return respond({ bot: localBot({ id, name, title, roleDescription, visibility }) }, 201);
       }
       const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
       const hidden = url.searchParams.get("hidden") === "true";
