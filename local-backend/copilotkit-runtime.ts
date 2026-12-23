@@ -88,7 +88,11 @@ export function persistCopilotMessages(
  * The runtime is self-hosted and uses the same OpenAI-compatible endpoint as the
  * standalone local chat. CopilotKit Intelligence is deliberately not configured.
  */
-export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Database) {
+export type LocalCopilotRuntimeHandler = ((request: Request) => Promise<Response>) & {
+  registerAgent?: (agentId: string) => void;
+};
+
+export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Database): LocalCopilotRuntimeHandler {
   const baseUrl = config.modelBaseUrl.replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(baseUrl)) {
     throw new Error("LOCAL_LLM_BASE_URL must be an absolute HTTP(S) URL.");
@@ -131,9 +135,13 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Datab
     } : {}),
   });
 
-  return createCopilotRuntimeHandler({
+  const handler = createCopilotRuntimeHandler({
     runtime,
     basePath: "/api/copilotkit",
     cors: true,
-  });
+  }) as LocalCopilotRuntimeHandler;
+  handler.registerAgent = (agentId: string) => {
+    if (agentId && /^[A-Za-z0-9_-]{1,200}$/.test(agentId)) agents[agentId] = agent;
+  };
+  return handler;
 }
