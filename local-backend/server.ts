@@ -877,7 +877,7 @@ export function createLocalApi(
       const saved = db.query("SELECT id,scope,content,title,tags_json AS tags,thread_id AS threadId,bot_id AS botId,conversation_id AS conversationId,pinned,archived,source,created_at AS createdAt,updated_at AS updatedAt FROM memories WHERE id=?").get(id) as Record<string, unknown>;
       return respond({ memory: { ...saved, tags: JSON.parse(String(saved.tags)) } }, 201);
     }
-    const memoryDetail = path.match(/^\/api\/local\/v1\/memories\/([^/]+)$/);
+    const memoryDetail = path.match(/^\/api\/local\/v1\/memories\/(?!search$)([^/]+)$/);
     if (memoryDetail) {
       const id = decodeURIComponent(memoryDetail[1]);
       const current = db.query("SELECT * FROM memories WHERE id=?").get(id) as Record<string, unknown> | null;
