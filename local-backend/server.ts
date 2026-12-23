@@ -60,39 +60,81 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       title TEXT NOT NULL DEFAULT '',
       role_description TEXT NOT NULL DEFAULT '',
       visibility TEXT NOT NULL DEFAULT 'private',
+      instructions TEXT,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS local_conversations (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE,
+      bot_ids TEXT NOT NULL,
+      name TEXT NOT NULL,
+      summary TEXT,
+      opening TEXT,
+      last_message TEXT,
+      last_message_bot_id TEXT,
+      last_message_at TEXT,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS local_conversations_updated ON local_conversations(updated_at DESC);
   `);
+  const botColumns = db.query("PRAGMA table_info(local_bots)").all() as { name: string }[];
+  if (!botColumns.some((column) => column.name === "instructions")) {
+    db.exec("ALTER TABLE local_bots ADD COLUMN instructions TEXT");
+  }
   return db;
 }
 
 function localBot(input: {
-  id: string; name: string; title: string; roleDescription: string; visibility: string; systemOwned?: boolean;
+  id: string; name: string; title: string; roleDescription: string; visibility: string;
+  systemOwned?: boolean; mine?: boolean; canManage?: boolean; instructions?: string;
+  packageBotId?: string | null; builtIn?: boolean;
 }) {
   const systemOwned = input.systemOwned === true;
   return {
-    id: input.id,
-    name: input.name,
-    title: input.title,
-    roleDescription: input.roleDescription,
-    avatarSeed: input.id,
-    visibility: input.visibility,
-    hidden: false,
-    pinned: false,
-    systemOwned,
-    endpoint: null,
-    hasAuth: false,
-    hasCallbackToken: false,
-    isolated: false,
-    canManage: !systemOwned,
-    mine: !systemOwned,
-    assignedToMe: false,
-    builtIn: false,
-    runsOnOpenBotModel: true,
-    keyFromOpenBot: false,
-    isolationActive: false,
-    isolationOffReason: null,
+    id: input.id, name: input.name, title: input.title, roleDescription: input.roleDescription,
+    avatarSeed: input.id, visibility: input.visibility, hidden: false, pinned: false, systemOwned,
+    ...(input.packageBotId ? { packageBotId: input.packageBotId } : {}),
+    ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+    endpoint: null, hasAuth: false, hasCallbackToken: false, isolated: false,
+    canManage: input.canManage ?? !systemOwned, mine: input.mine ?? !systemOwned,
+    assignedToMe: false, builtIn: input.builtIn ?? true, runsOnOpenBotModel: true,
+    keyFromOpenBot: true, isolationActive: false, isolationOffReason: null,
   };
+}
+
+type LocalBotRow = { id: string; name: string; title: string; roleDescription: string; visibility: string; instructions?: string | null };
+function localBots(db: Database): ReturnType<typeof localBot>[] {
+  const rows = db.query("SELECT id,name,title,role_description AS roleDescription,visibility,instructions FROM local_bots ORDER BY created_at ASC,id ASC").all() as LocalBotRow[];
+  return [
+    localBot({
+      id: "personal-assistant", name: "Personal Assistant", title: "Your everyday assistant",
+      roleDescription: "A helpful local assistant for everyday work.", visibility: "private",
+      systemOwned: true, mine: false, canManage: true, packageBotId: "personal-assistant",
+      instructions: "You are the user's personal assistant. Be helpful, practical, and honest. Use only capabilities actually available in this local installation.",
+    }),
+    ...rows.map((row) => localBot(row)),
+  ];
+}
+
+type LocalConversationRow = {
+  id: string; threadId: string; botIds: string; name: string; summary: string | null;
+  opening: string | null; lastMessage: string | null; lastMessageBotId: string | null;
+  lastMessageAt: string | null; pinned: number; createdAt: string; updatedAt: string;
+};
+function localConversation(row: LocalConversationRow) {
+  return { id: row.id, name: row.name, botIds: JSON.parse(row.botIds) as string[],
+    threadId: row.threadId, active: true, lastMessageAt: row.lastMessageAt, work: [] };
+}
+function localConversationSummary(row: LocalConversationRow) {
+  return { ...localConversation(row), summary: row.summary, opening: row.opening,
+    lastMessage: row.lastMessage, lastMessageBotId: row.lastMessageBotId,
+    createdAt: row.createdAt, pinned: row.pinned === 1, lastReadAt: null,
+    canRename: true, task: false, work: [] };
+}
+function getLocalConversation(db: Database, id: string): LocalConversationRow | null {
+  return (db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations WHERE id=?").get(id) as LocalConversationRow | null) ?? null;
 }
 
 function json(data: unknown, status = 200) {
@@ -281,27 +323,38 @@ export function createLocalApi(
     if (botsMatch && (request.method === "GET" || request.method === "POST")) {
       if (decodeURIComponent(botsMatch[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
       if (request.method === "POST") {
-        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string } | null;
+        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string; instructions?: string } | null;
         const name = body?.name?.trim();
         const title = body?.title?.trim() ?? "";
         const roleDescription = body?.roleDescription?.trim() ?? "";
         const visibility = body?.visibility ?? "private";
-        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || !["private", "public"].includes(visibility)) {
+        const instructions = body?.instructions?.trim();
+        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || (instructions?.length ?? 0) > 20_000 || !["private", "public"].includes(visibility)) {
           return respond({ error: "A valid Bot name, title, role description and visibility are required.", code: "INVALID_BOT" }, 400);
         }
         const id = "agent_" + crypto.randomUUID();
-        db.query("INSERT INTO local_bots(id,name,title,role_description,visibility,created_at) VALUES(?,?,?,?,?,?)")
-          .run(id, name, title, roleDescription, visibility, new Date().toISOString());
-        return respond({ bot: localBot({ id, name, title, roleDescription, visibility }) }, 201);
+        db.query("INSERT INTO local_bots(id,name,title,role_description,visibility,instructions,created_at) VALUES(?,?,?,?,?,?,?)")
+          .run(id, name, title, roleDescription, visibility, instructions ?? null, new Date().toISOString());
+        return respond({ bot: localBot({ id, name, title, roleDescription, visibility, ...(instructions === undefined ? {} : { instructions }) }) }, 201);
       }
       const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
-      const rows = db.query("SELECT id,name,title,role_description AS roleDescription,visibility FROM local_bots ORDER BY created_at ASC,id ASC")
-        .all() as { id: string; name: string; title: string; roleDescription: string; visibility: string }[];
-      const bots = [
-        localBot({ id: "general-assistant", name: "General Assistant", title: "Everyday Work", roleDescription: "Help with everyday work using clear, concise, and accurate answers.", visibility: "public", systemOwned: true }),
-        ...rows.map((row) => localBot(row)),
-      ].filter((bot) => !search || (bot.name + " " + bot.title).toLowerCase().includes(search));
+      const hidden = url.searchParams.get("hidden") === "true";
+      const group = url.searchParams.get("group");
+      const bots = localBots(db).filter((bot) => {
+        if (hidden) return false;
+        if (group === "mine" && !bot.mine) return false;
+        if (group === "included" && !bot.systemOwned) return false;
+        if (group === "shared" || group === "pinned") return false;
+        return !search || (bot.name + " " + bot.title).toLowerCase().includes(search);
+      });
       return respond({ bots, nextCursor: null });
+    }
+
+    const botDetail = path.match(/^\/api\/v2\/organizations\/([^/]+)\/bots\/([^/]+)$/);
+    if (botDetail && request.method === "GET") {
+      if (decodeURIComponent(botDetail[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      const bot = localBots(db).find((candidate) => candidate.id === decodeURIComponent(botDetail[2]));
+      return bot ? respond({ bot }) : respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
     }
 
     if (path === "/api/local/v1/threads" && request.method === "POST") {
