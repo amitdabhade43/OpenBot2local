@@ -79,5 +79,10 @@ assert(status.run?.status === "completed", `Expected completed run status, recei
 assert((status.run.lastEventId ?? 0) >= events.length, "Persisted event cursor is unexpectedly behind the received stream.");
 assert(messages.messages?.some((message) => message.role === "assistant" && message.content?.trim()), "Assistant transcript was not persisted.");
 assert(history.runs?.some((run) => run.id === runId && run.status === "completed"), "Completed run was not present in thread history.");
-console.log("PASS durable run status, event cursor and transcript persistence");
+const replayResponse = await fetch(`${backendUrl}/api/local/v1/runs/${encodeURIComponent(runId)}/events?after=1`, { signal: AbortSignal.timeout(10_000) });
+assert(replayResponse.ok && replayResponse.headers.get("content-type")?.includes("text/event-stream"), "Durable event replay endpoint did not return SSE.");
+const replayText = await replayResponse.text();
+assert(replayText.includes('"type":"RUN_FINISHED"'), "Durable event replay did not include RUN_FINISHED.");
+assert(!replayText.includes('"type":"RUN_STARTED"'), "Event replay after cursor 1 unexpectedly repeated RUN_STARTED.");
+console.log("PASS durable run status, event cursor, transcript persistence and SSE replay");
 console.log("PASS all local integration checks. This verifies the configured model endpoint, not hosted services.");
