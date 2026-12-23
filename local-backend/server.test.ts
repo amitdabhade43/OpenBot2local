@@ -482,4 +482,34 @@ describe("OpenBot local backend", () => {
     expect(db.query("SELECT COUNT(*) AS count FROM local_components").get()).toEqual({ count: 0 });
   });
 
+  it("enforces component publication and per-Bot allow/withhold decisions", async () => {
+    const { handler } = setup();
+    const root = "http://localhost/api/v2/organizations/default";
+    await handler(new Request(root + "/components/announce", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ components: [{ name: "showProjectCard", title: "Project card", kind: "card", description: "Show project status." }] }),
+    }));
+    const listUrl = root + "/bots/personal-assistant/components";
+    const listed = await handler(new Request(listUrl));
+    expect(await listed.json()).toMatchObject({ components: [{ name: "showProjectCard", description: "Show project status." }] });
+    const blocked = await handler(new Request(root + "/bots/personal-assistant/components/showProjectCard", { method: "DELETE" }));
+    expect(blocked.status).toBe(204);
+    const withheld = await handler(new Request(listUrl));
+    expect(await withheld.json()).toMatchObject({ components: [] });
+    const checkDenied = await handler(new Request(root + "/bots/personal-assistant/components/showProjectCard/check", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+    }));
+    expect(await checkDenied.json()).toMatchObject({ allowed: false });
+    const allowed = await handler(new Request(root + "/bots/personal-assistant/components/showProjectCard", { method: "PUT" }));
+    expect(allowed.status).toBe(204);
+    const checkAllowed = await handler(new Request(root + "/bots/personal-assistant/components/showProjectCard/check", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+    }));
+    expect(await checkAllowed.json()).toEqual({ allowed: true, reason: null });
+    const unsupportedCall = await handler(new Request(root + "/bots/personal-assistant/components/showProjectCard/call", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ function: "botActivity", arguments: {} }),
+    }));
+    expect(await unsupportedCall.json()).toMatchObject({ allowed: false, data: null });
+  });
+
 });
