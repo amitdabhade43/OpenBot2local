@@ -42,13 +42,27 @@ if (-not $baseUrl) { $baseUrl = "http://127.0.0.1:52072/v1" }
 $model = $env:LOCAL_LLM_MODEL
 if (-not $model) { $model = "phi-4" }
 
+if (-not $env:LOCAL_BACKEND_HOST) { $env:LOCAL_BACKEND_HOST = "127.0.0.1" }
+if (-not $env:LOCAL_BACKEND_PORT) { $env:LOCAL_BACKEND_PORT = "3210" }
 if (-not $SkipModelCheck) {
+    $modelResponse = $null
     try {
-        $null = Invoke-RestMethod -Uri "$($baseUrl.TrimEnd('/'))/models" -TimeoutSec 5
-        Write-Host "Local model endpoint is responding."
+        $modelResponse = Invoke-RestMethod -Uri "$($baseUrl.TrimEnd('/'))/models" -TimeoutSec 5
     }
     catch {
-        Write-Warning "Could not verify $baseUrl/models. The backend will start, but chat requests will fail until the model server is available."
+        Write-Warning "Could not reach $baseUrl/models. Backend will start, but model requests will fail until the local model server is available."
+    }
+    if ($null -ne $modelResponse) {
+        $availableModels = @($modelResponse.data | ForEach-Object { $_.id } | Where-Object { $_ })
+        if ($availableModels.Count -gt 0) {
+            if ($availableModels -notcontains $model) {
+                throw "LOCAL_LLM_MODEL '$model' is not available. Set it to an exact ID from $baseUrl/models. Available IDs: $($availableModels -join ', ')"
+            }
+            Write-Host "Verified model ID: $model"
+        }
+        else {
+            Write-Warning "The endpoint responded but did not return OpenAI-compatible data[].id model IDs; model selection could not be verified."
+        }
     }
 }
 
