@@ -67,6 +67,19 @@ export function persistCopilotMessages(
   }
   db.query("UPDATE runs SET status='completed' WHERE id=?").run(effectiveRunId);
   db.query("UPDATE threads SET updated_at=? WHERE id=?").run(now, threadId);
+
+  const last = messages.at(-1);
+  if (last) {
+    const conversation = db.query("SELECT id,bot_ids FROM local_conversations WHERE thread_id=?").get(threadId) as { id: string; bot_ids: string } | null;
+    if (conversation) {
+      const botIds = JSON.parse(conversation.bot_ids) as string[];
+      const lastAt = new Date().toISOString();
+      db.query("UPDATE local_conversations SET last_message=?,last_message_bot_id=?,last_message_at=?,opening=COALESCE(opening,?),updated_at=? WHERE id=?")
+        .run(last.content.slice(0, 4000), last.role === "assistant" ? (botIds[0] ?? null) : null, lastAt,
+          messages.find((message) => message.role === "user")?.content.slice(0, 4000) ?? null,
+          lastAt, conversation.id);
+    }
+  }
 }
 
 /**
@@ -102,8 +115,15 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Datab
     maxSteps: 1,
   });
 
+  const agents: Record<string, BuiltInAgent> = { default: agent };
+  if (db) {
+    const localIds = db.query("SELECT id FROM local_bots").all() as { id: string }[];
+    agents["personal-assistant"] = agent;
+    for (const bot of localIds) agents[bot.id] = agent;
+  }
+
   const runtime = new CopilotRuntime({
-    agents: { default: agent },
+    agents,
     ...(db ? {
       afterRequestMiddleware: async ({ messages, threadId, runId }) => {
         persistCopilotMessages(db, threadId, runId, messages as unknown[]);
