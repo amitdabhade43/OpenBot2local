@@ -5,7 +5,10 @@ This is the first source-available backend component for the fully local edition
 ## Current scope
 
 - Local SQLite database for threads, messages, runs, explicitly saved memories and user-created Bots.
-- Compatibility endpoints for the existing app's personal-edition bootstrap, local owner profile, Bot list/detail/create, conversation create/list/read, and conversation-thread create/check under the existing `/api/v2/organizations/default/...` routes.
+- Compatibility endpoints for the existing app's personal-edition bootstrap, local owner profile, Bot management, conversation create/list/read, and conversation-thread create/check under the existing `/api/v2/organizations/default/...` routes.
+- Ordered multi-Bot conversations (1–8 distinct Bots) on the local thread-run API. Each Bot runs sequentially against the shared transcript with its own identity, role description and instructions; assistant messages retain Bot attribution in SQLite and SSE events.
+- Local generative-UI component catalogue compatible with the app's GalleryTools: component announcement, list/detail, draft editing, publish/unpublish, Playground deletion, per-Bot component allow/withhold, and call-time component checks.
+- CopilotKit local agent step limit raised to 10 so frontend tools can complete their model/tool/model interaction cycle.
 - SQLite-backed conversation rows are linked to local runtime thread IDs; runtime transcript persistence updates the conversation preview and last-message metadata.
 - OpenAI-compatible streaming chat completions against a local model endpoint.
 - The official CopilotKit v2 multi-route runtime at `/api/copilotkit`, using the installed `@copilotkit/runtime` SDK and AG-UI protocol.
@@ -15,7 +18,7 @@ This is the first source-available backend component for the fully local edition
 - Relevant saved memories are added to the model's system context.
 - Binds to loopback by default; no remote listener or cloud dependency.
 
-A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app can also use the local CopilotKit runtime and the initial personal-edition REST compatibility layer. This replaces only the API paths listed below. Bot updates/deletion, skills, approvals, attachments, computer/browser services, MCP grants, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
+A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app can also use the local CopilotKit runtime and local component registry. This replaces only the API paths listed below. The local thread-run endpoint supports sequential multi-Bot turns, but the existing app's full group-conversation lifecycle still depends on the remaining conversation/realtime API work; the deployment therefore keeps the app-facing `sharedConversations` capability disabled for now. Skills, approvals, attachments, computer/browser services, MCP grants, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
 
 ## Requirements
 
@@ -49,7 +52,7 @@ The existing app can target the local CopilotKit runtime without changing its de
 
 The local backend allows credentialed browser requests from the default Vite origin on port 3010. If you change `APP_PORT`, update the explicit origin allow-list in `local-backend/server.ts` before using a different origin. The Vite proxy reads `SERVER_PORT` from `app/.env.local` and targets IPv4 loopback, matching the backend's default `LOCAL_BACKEND_HOST=127.0.0.1`. The local runtime is multi-route: it exposes `/api/copilotkit/info` and the agent run/connect/stop routes expected by the installed v2 provider. It uses `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`, and explicitly selects Chat Completions for local OpenAI-compatible servers.
 
-This switches the CopilotKit runtime and the Bot conversation thread/history calls to local SQLite. The local personal-edition profile and deployment bootstrap now allow the existing app's auth guard to treat this as a single-user install without a hosted identity provider. The home screen's Bot discovery and conversation roster, plus creating a one-Bot conversation, now use local REST APIs. This is still a partial API implementation: Bot update/delete, skills, approvals, attachments, browser/computer services, websocket events, artifacts, memory UI and many other API domains remain unavailable. Multi-Bot group conversations are explicitly refused, not silently treated as single-Bot runs. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.
+This switches the CopilotKit runtime and the Bot conversation thread/history calls to local SQLite. The local personal-edition profile and deployment bootstrap allow the existing app's auth guard to treat this as a single-user install without a hosted identity provider. The app's compiled GalleryTools can announce components, receive per-Bot grants, check a component immediately before drawing it, and render through the existing sandboxed component renderer. The local thread-run API also supports sequential multi-Bot execution, but that is not yet wired into the app's complete group-conversation/realtime lifecycle. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.
 
 ## Start on Windows
 
@@ -96,7 +99,7 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | GET | `/api/v2/organizations/default/bots` | List local Bots |
 | GET | `/api/v2/organizations/default/bots/{id}` | Read a local Bot |
 | POST | `/api/v2/organizations/default/bots` | Create a local Bot |
-| GET/POST | `/api/v2/organizations/default/conversations` | List or create one-Bot conversations |
+| GET/POST | `/api/v2/organizations/default/conversations` | List or create conversations with 1–8 ordered Bots |
 | GET | `/api/v2/organizations/default/conversations/{id}` | Read a local conversation |
 | POST | `/api/v2/organizations/default/conversation-threads` | Create a direct-chat thread |
 | GET | `/api/v2/organizations/default/conversation-threads/{id}` | Check a local thread |
@@ -104,7 +107,16 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | GET | `/api/local/v1/threads` | List conversations |
 | GET | `/api/local/v1/threads/{id}/messages` | Read persisted messages |
 | POST | `/api/local/v1/threads/{id}/memories` | Explicitly save a memory |
-| POST | `/api/local/v1/threads/{id}/runs` | Run local model and stream events |
+| POST | `/api/local/v1/threads/{id}/runs` | Run one or more local Bots sequentially and stream attributed events |
+| GET/POST | `/api/v2/organizations/default/components` | List components or announce the app gallery |
+| GET | `/api/v2/organizations/default/components/{name}` | Read component publication and draft state |
+| PUT/PATCH | `/api/v2/organizations/default/components/{name}/draft` | Save a component draft |
+| POST | `/api/v2/organizations/default/components/{name}/publish` | Publish a component draft |
+| POST | `/api/v2/organizations/default/components/{name}/unpublish` | Unpublish a component |
+| GET | `/api/v2/organizations/default/bots/{botId}/components` | List components available to a Bot |
+| PUT/DELETE | `/api/v2/organizations/default/bots/{botId}/components/{name}` | Allow or withhold a component for a Bot |
+| POST | `/api/v2/organizations/default/bots/{botId}/components/{name}/check` | Check component permission at call time |
+| POST | `/api/v2/organizations/default/bots/{botId}/components/{name}/call` | Fail-closed component data-function call (no local data functions yet) |
 
 ## Tests
 
@@ -119,11 +131,11 @@ The tests cover the local page, health, thread and memory persistence, memory co
 ## Security and current limitations
 
 - Single-user local mode only. The personal-edition profile is a local owner identity, not a sign-in system; there is no multi-user boundary yet.
-- The v2 compatibility surface is intentionally partial: profile/deployment bootstrap, Bot list/detail/create, single-Bot conversation create/list/read, and thread create/check are implemented. Bot update/delete, skills, approvals, attachments, browser/computer services, websocket events, artifacts and the remaining app API domains are not yet implemented.
+- The v2 compatibility surface is intentionally partial. Profile/deployment bootstrap, Bot CRUD, conversation create/list/read, local thread APIs, and the component registry are implemented. The app-facing group conversation/realtime lifecycle, skills, approvals, attachments, browser/computer services, artifacts and remaining API domains are not yet implemented.
 - A Bot can be created and registered with the runtime dynamically. User-created Bot configuration currently covers its name, title, role description and visibility; the personal starter Bot has its own fixed local instructions. The local runtime currently provides model chat, not the full server-side tool execution stack.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
 - The current memory API stores only facts explicitly submitted to it; automatic memory extraction, review/forget UI, vector embeddings and per-user isolation are not implemented yet.
-- Tool calling and computer/MCP execution are not implemented in this first slice. The assistant is instructed not to claim it executed tools.
+- The frontend can execute its registered GalleryTools through CopilotKit; server-side MCP/computer execution and component data functions are not implemented. Component data-function calls fail closed rather than fabricating data.
 - The existing CopilotKit provider now has an opt-in runtime URL override, but the other OpenBot API domains and authenticated app startup are not replaced.
 - GitHub Actions runs the Bun backend tests, a dedicated local-backend TypeScript check, and the app typecheck. A passing CI run does not replace a Windows smoke test with your actual Foundry Local model endpoint.
 
@@ -134,4 +146,4 @@ The local REST compatibility layer supports creating, listing, reading, partiall
 
 Single-Bot conversations support create, list, read, rename, pin/unpin, mark-read position, and delete. Deleting a conversation also deletes its local thread and transcript. The `discardFailedStart=true` option is stricter: it only removes an empty conversation. Changing a conversation's Bot and multi-Bot group conversations are not yet supported.
 
-These are local-mode capabilities, not a claim of full OpenBot API parity. Generative UI remains disabled until the local implementation supports validated structured UI output and the full interaction lifecycle.
+These are local-mode capabilities, not a claim of full OpenBot API parity. Generative UI is enabled for the app's existing compiled gallery tools and sandboxed renderer. Custom Playground source is stored and published, but app-side custom Playground rendering and local component data functions still need end-to-end verification.
