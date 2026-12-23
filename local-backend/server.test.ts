@@ -468,13 +468,13 @@ describe("OpenBot local backend", () => {
     expect(await listed.json()).toMatchObject({ components: [{ name: "showSummaryCard", published: true }] });
     const draft = await handler(new Request(base + "/showSummaryCard/draft", {
       method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "Updated summary", description: "A locally edited summary component.", source: { html: "<div>summary</div>", css: "", jsFunctions: "", argumentSchema: { type: "object" }, sampleArguments: {} } }),
+      body: JSON.stringify({ description: "A locally edited summary component." }),
     }));
     expect(draft.status).toBe(200);
-    expect(await draft.json()).toMatchObject({ component: { published: true, title: "Updated summary", hasUnpublishedChanges: true } });
+    expect(await draft.json()).toMatchObject({ component: { published: true, title: "Summary card", hasUnpublishedChanges: true, draft: { description: "A locally edited summary component." } } });
     const publish = await handler(new Request(base + "/showSummaryCard/publish", { method: "POST" }));
     expect(publish.status).toBe(200);
-    expect(await publish.json()).toMatchObject({ component: { published: true, title: "Updated summary", hasUnpublishedChanges: false } });
+    expect(await publish.json()).toMatchObject({ component: { published: true, title: "Summary card", description: "A locally edited summary component.", hasUnpublishedChanges: false } });
     expect(db.query("SELECT published,draft_json FROM local_components WHERE name=?").get("showSummaryCard")).toEqual({ published: 1, draft_json: null });
   });
 
