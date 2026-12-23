@@ -203,7 +203,52 @@ export function createLocalApi(
       const threadId = decodeURIComponent(messagesMatch[1]);
       const exists = db.query("SELECT id FROM threads WHERE id = ?").get(threadId);
       if (!exists) return respond({ error: "Thread not found" }, 404);
-      return respond(db.query("SELECT id,role,content,created_at AS createdAt FROM messages WHERE thread_id = ? ORDER BY rowid").all(threadId));
+      const rows = db.query(
+        "SELECT id,role,content,created_at AS createdAt FROM messages WHERE thread_id = ? ORDER BY rowid",
+      ).all(threadId) as { id: string; role: "user" | "assistant"; content: string; createdAt: string }[];
+      const limitValue = Number(url.searchParams.get("limit"));
+      const limit = Number.isInteger(limitValue) && limitValue > 0
+        ? Math.min(limitValue, 500)
+        : undefined;
+      const afterId = url.searchParams.get("after");
+      const beforeId = url.searchParams.get("before");
+
+      if (afterId) {
+        const anchor = rows.findIndex((message) => message.id === afterId);
+        if (anchor < 0) {
+          return respond({ messages: rows, after: { messageId: afterId, found: false } });
+        }
+        const messages = rows.slice(anchor + 1, limit ? anchor + 1 + limit : undefined);
+        return respond({ messages, after: { messageId: afterId, found: true } });
+      }
+
+      if (beforeId) {
+        const anchor = rows.findIndex((message) => message.id === beforeId);
+        if (anchor < 0) {
+          return respond({ messages: [], before: { messageId: beforeId, found: false } });
+        }
+        const start = Math.max(0, anchor - (limit ?? anchor));
+        const messages = rows.slice(start, anchor);
+        return respond({
+          messages,
+          before: { messageId: beforeId, found: true },
+          page: {
+            hasOlder: start > 0,
+            ...(start > 0 && messages[0] ? { olderThan: messages[0].id } : {}),
+            truncated: start > 0,
+          },
+        });
+      }
+
+      if (limit && rows.length > limit) {
+        const start = rows.length - limit;
+        const messages = rows.slice(start);
+        return respond({
+          messages,
+          page: { hasOlder: true, olderThan: messages[0]?.id, truncated: true },
+        });
+      }
+      return respond({ messages: rows });
     }
 
     const memoryMatch = path.match(/^\/api\/local\/v1\/threads\/([^/]+)\/memories$/);
