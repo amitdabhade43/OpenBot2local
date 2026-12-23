@@ -617,4 +617,25 @@ describe("OpenBot local backend", () => {
     expect(db.query("SELECT COUNT(*) AS count FROM memories").get()).toEqual({ count: 0 });
   });
 
+  it("exposes permitted local built-in tools through the MCP HTTP protocol", async () => {
+    const { handler, db } = setup();
+    const endpoint = "http://localhost/api/local/v1/mcp";
+    const initialize = await handler(new Request(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }),
+    }));
+    expect(await initialize.json()).toMatchObject({ result: { protocolVersion: "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "openbot-local-tools" } } });
+    const listed = await handler(new Request(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-openbot-bot-id": "personal-assistant" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    }));
+    expect(await listed.json()).toMatchObject({ result: { tools: expect.arrayContaining([expect.objectContaining({ name: "calculator.evaluate", _meta: { openbotAllowed: true, approvalRequired: false } })]) } });
+    const called = await handler(new Request(endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-openbot-bot-id": "personal-assistant" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "calculator.evaluate", arguments: { expression: "6 * 7" } } }),
+    }));
+    expect(await called.json()).toMatchObject({ result: { content: [{ type: "text", text: JSON.stringify({ result: { expression: "6 * 7", value: 42 } }) }] } });
+    expect(db.query("SELECT outcome FROM local_tool_audit").get()).toEqual({ outcome: "executed" });
+  });
+
 });
