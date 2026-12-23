@@ -717,10 +717,14 @@ export function createLocalApi(
         return respond({ component: componentResponse(row) });
       }
       if (name && action === "publish" && request.method === "POST") {
-        const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
+        const current = db.query("SELECT title,description,kind,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; kind: string; draft: string | null } | null;
         if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
         if (!current.draft) return respond({ error: "Save a draft before publishing.", code: "COMPONENT_DRAFT_REQUIRED" }, 409);
-        const draft = JSON.parse(current.draft) as { title?: string; description?: string; source?: unknown };
+        const draft = JSON.parse(current.draft) as { title?: string; description?: string; source?: { html?: unknown; css?: unknown; jsFunctions?: unknown; argumentSchema?: unknown } | null };
+        if (current.kind === "playground" && (!draft.title?.trim() || !draft.description?.trim() || !draft.source ||
+            typeof draft.source.html !== "string" || !draft.source.html.trim() || typeof draft.source.css !== "string" ||
+            typeof draft.source.jsFunctions !== "string" || !draft.source.argumentSchema || typeof draft.source.argumentSchema !== "object"))
+          return respond({ error: "A Playground component needs a title, description and valid HTML source before publishing.", code: "INVALID_COMPONENT" }, 400);
         db.query("UPDATE local_components SET title=?,description=?,source_json=?,draft_json=NULL,published=1,published_at=?,revision=revision+1,updated_at=? WHERE name=?")
           .run(draft.title ?? current.title, draft.description ?? current.description, draft.source ? JSON.stringify(draft.source) : null, new Date().toISOString(), new Date().toISOString(), name);
         const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown>;
