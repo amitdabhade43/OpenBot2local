@@ -27,6 +27,17 @@ import { newId } from "../new-id";
  * pretending the history is there when the answer says it is.
  */
 
+const LOCAL_RUNTIME_URL = import.meta.env.VITE_OPENBOT_LOCAL_BACKEND_URL;
+
+function localApiUrl(path: string): string | undefined {
+  if (!LOCAL_RUNTIME_URL) return undefined;
+  try {
+    return new URL(path, new URL(LOCAL_RUNTIME_URL).origin).href;
+  } catch {
+    return undefined;
+  }
+}
+
 const KEY = "openbot.bot-thread";
 
 /** The one place the storage key is built, so the getter and the setter can never drift apart. */
@@ -55,6 +66,23 @@ function remember(agentId: string, threadId: string): void {
 type Minted = { threadId: string; liveThreadId: string | undefined };
 
 async function mint(): Promise<Minted | null> {
+  const localUrl = localApiUrl("/api/local/v1/threads");
+  if (localUrl) {
+    try {
+      const response = await fetch(localUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New conversation" }),
+      });
+      if (!response.ok) return null;
+      const made = await response.json() as { id?: unknown };
+      return typeof made.id === "string" && made.id
+        ? { threadId: made.id, liveThreadId: undefined }
+        : null;
+    } catch {
+      return null;
+    }
+  }
   try {
     const made = await createConversationThread(organizationId(), {
       "Idempotency-Key": idempotencyKey(),
@@ -88,6 +116,17 @@ async function checkKnown(threadId: string): Promise<{
   /** What the check failed with, when it threw: a hold (a 503 that says when) is drawn calmly. */
   failed?: unknown;
 }> {
+  const localUrl = localApiUrl(`/api/local/v1/threads/${encodeURIComponent(threadId)}/messages`);
+  if (localUrl) {
+    try {
+      const response = await fetch(localUrl);
+      if (response.status === 404) return { known: false, unavailable: false };
+      if (!response.ok) return { known: undefined, unavailable: true };
+      return { known: true, unavailable: false };
+    } catch (failed) {
+      return { known: undefined, unavailable: true, failed };
+    }
+  }
   try {
     const status = await getConversationThread(organizationId(), threadId);
     if (typeof status.known !== "boolean") {
