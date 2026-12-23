@@ -35,8 +35,9 @@
     "setup:composio": "bun scripts/setup-composio.ts",
     "composio:smoke": "bash scripts/composio-smoke.sh",
     "mock:knowledge": "bun scripts/mock-knowledge-mcp.ts",
-    "local:backend": "bun run local-backend/server.ts",
-    "local:backend:test": "bun test local-backend/server.test.ts"
+    "local:backend": "bun --env-file=.env.local run local-backend/server.ts",
+    "local:backend:test": "bun test local-backend/server.test.ts",
+    "local:backend:smoke": "bun --env-file=.env.local local-backend/smoke-test.ts"
   },
   "devDependencies": {
     "@actions/expressions": "0.3.62",
