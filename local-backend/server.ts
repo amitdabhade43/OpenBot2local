@@ -622,11 +622,11 @@ export function createLocalApi(
               typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
               !["chart", "card"].includes(String(value.kind)) || typeof value.description !== "string" || !value.description.trim() || value.description.length > 4000)
             return respond({ error: "Each component requires a valid name, title, chart/card kind and description.", code: "INVALID_COMPONENT" }, 400);
-          const now = new Date().toISOString();
-          db.query("INSERT OR IGNORE INTO local_components(name,title,kind,description,published,allowed_bot_ids,created_at,updated_at) VALUES(?,?,?,?,1,'[]',?,?)")
-            .run(value.name, value.title.trim(), value.kind, value.description.trim(), now, now);
           const existing = db.query("SELECT name FROM local_components WHERE name=?").get(value.name);
           if (existing) continue;
+          const now = new Date().toISOString();
+          db.query("INSERT INTO local_components(name,title,kind,description,published,allowed_bot_ids,created_at,updated_at) VALUES(?,?,?,?,1,'[]',?,?)")
+            .run(value.name, value.title.trim(), value.kind, value.description.trim(), now, now);
           added.push(value.name);
         }
         return respond({ added });
