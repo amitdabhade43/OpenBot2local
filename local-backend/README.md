@@ -15,10 +15,10 @@ This is the first source-available backend component for the fully local edition
 - Existing app conversation thread creation, validation and transcript reads can use the local SQLite API when local runtime mode is enabled.
 - CopilotKit run transcripts are persisted in SQLite and can be read back through the local history API.
 - A separate compatibility chat API that streams OpenAI-compatible completions over SSE.
-- Relevant saved memories are added to the model's system context.
+- Relevant saved memories are retrieved with SQLite FTS5 ranking (with a LIKE fallback) and added to the model's system context. Scoped memory metadata supports global, thread, Bot and conversation ownership.
 - Binds to loopback by default; no remote listener or cloud dependency.
 
-A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app can also use the local CopilotKit runtime and local component registry. This replaces only the API paths listed below. The local thread-run endpoint supports sequential multi-Bot turns, but the existing app's full group-conversation lifecycle still depends on the remaining conversation/realtime API work; the deployment therefore keeps the app-facing `sharedConversations` capability disabled for now. Skills, approvals, attachments, computer/browser services, MCP grants, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
+A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app can also use the local CopilotKit runtime and local component registry. This replaces only the API paths listed below. The local thread-run endpoint supports sequential multi-Bot turns, but the existing app's full group-conversation lifecycle still depends on the remaining conversation/realtime API work; the deployment therefore keeps the app-facing `sharedConversations` capability disabled for now. Skills, external MCP server connections, attachments, computer/browser services, artifacts, realtime services and other API domains still need migration before the complete application can run locally. The local tool API currently provides a small audited built-in tool catalogue; it is not yet an MCP client or a general arbitrary-command execution host.
 
 ## Requirements
 
@@ -106,7 +106,17 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | POST | `/api/local/v1/threads` | Create a conversation |
 | GET | `/api/local/v1/threads` | List conversations |
 | GET | `/api/local/v1/threads/{id}/messages` | Read persisted messages |
-| POST | `/api/local/v1/threads/{id}/memories` | Explicitly save a memory |
+| POST | `/api/local/v1/threads/{id}/memories` | Explicitly save a thread-linked memory (legacy route) |
+| GET/POST | `/api/local/v1/memories` | List/search or create scoped memories |
+| POST | `/api/local/v1/memories/search` | Full-text search scoped memories |
+| GET/PATCH/DELETE | `/api/local/v1/memories/{id}` | Review, edit, pin/archive or delete a memory |
+| GET | `/api/local/v1/tools` | Discover built-in local tools |
+| GET | `/api/local/v1/bots/{botId}/tools` | Read a Bot's tool permissions |
+| PUT/DELETE | `/api/local/v1/bots/{botId}/tools/{toolName}` | Allow or deny a tool for a Bot |
+| POST | `/api/local/v1/tools/{toolName}/execute` | Execute an allowed built-in tool or request approval |
+| GET | `/api/local/v1/approvals` | List pending or completed tool approvals |
+| POST | `/api/local/v1/approvals/{id}/decision` | Approve or reject a pending tool action |
+| GET | `/api/local/v1/tool-audit` | Read the local tool execution audit trail |
 | POST | `/api/local/v1/threads/{id}/runs` | Run one or more local Bots sequentially and stream attributed events |
 | GET/POST | `/api/v2/organizations/default/components` | List components or announce the app gallery |
 | GET | `/api/v2/organizations/default/components/{name}` | Read component publication and draft state |
@@ -126,16 +136,16 @@ Run the focused tests with:
 bun run local:backend:test
 ```
 
-The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery, dynamic local Bot registration, route delegation, personal-edition profile/Bot APIs, conversation create/list/read, sequential multi-Bot runs and message attribution, component announcement/drafts/publication, Playground creation, per-Bot component grants and call-time checks, thread create/check, runtime transcript persistence and full/incremental/older-page transcript reads. Model calls in these tests use a mocked endpoint; a real run still requires the configured local model endpoint.
+The tests cover the local page, health, thread and memory persistence, full-text memory search/edit/delete, memory context injection, calculator execution, per-Bot tool permissions, approval-gated memory writes, rejection without side effects, audit logging, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery, dynamic local Bot registration, route delegation, personal-edition profile/Bot APIs, conversation create/list/read, sequential multi-Bot runs and message attribution, component announcement/drafts/publication, Playground creation, per-Bot component grants and call-time checks, thread create/check, runtime transcript persistence and full/incremental/older-page transcript reads. Model calls in these tests use a mocked endpoint; a real run still requires the configured local model endpoint.
 
 ## Security and current limitations
 
 - Single-user local mode only. The personal-edition profile is a local owner identity, not a sign-in system; there is no multi-user boundary yet.
 - The v2 compatibility surface is intentionally partial. Profile/deployment bootstrap, Bot CRUD, conversation create/list/read, local thread APIs, and the component registry are implemented. The app-facing group conversation/realtime lifecycle, skills, approvals, attachments, browser/computer services, artifacts and remaining API domains are not yet implemented.
-- A Bot can be created and registered with the runtime dynamically. User-created Bot configuration currently covers its name, title, role description and visibility; the personal starter Bot has its own fixed local instructions. The local runtime currently provides model chat, not the full server-side tool execution stack.
+- A Bot can be created and registered with the runtime dynamically. User-created Bot configuration currently covers its name, title, role description, visibility and instructions. The built-in tool API enforces permissions per Bot, but the CopilotKit model agent does not yet invoke these tools autonomously.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
-- The current memory API stores only facts explicitly submitted to it; automatic memory extraction, review/forget UI, vector embeddings and per-user isolation are not implemented yet.
-- The frontend can execute its registered GalleryTools through CopilotKit; server-side MCP/computer execution and component data functions are not implemented. Component data-function calls fail closed rather than fabricating data.
+- Memory is explicit-save only: there is no automatic memory extraction or vector embedding model. FTS5 is lexical search, not semantic retrieval. Review/edit/archive/delete APIs exist, but the full frontend memory-management UI and multi-user isolation are not implemented.
+- The local built-in tool API currently implements `calculator.evaluate`, `memory.search`, and approval-gated `memory.save`. Each Bot has independent allow/deny settings, and executions/decisions are recorded in SQLite. Tool calls are exposed through the local REST API; model-driven tool selection, an external MCP client/server process manager, computer/browser execution and component data functions are not implemented. Component data-function calls fail closed rather than fabricating data.
 - The existing CopilotKit provider now has an opt-in runtime URL override, but the other OpenBot API domains and authenticated app startup are not replaced.
 - GitHub Actions runs the Bun backend tests, a dedicated local-backend TypeScript check, and the app typecheck. A passing CI run does not replace a Windows smoke test with your actual Foundry Local model endpoint.
 
