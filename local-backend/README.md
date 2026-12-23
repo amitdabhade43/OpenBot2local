@@ -164,3 +164,24 @@ The local REST compatibility layer supports creating, listing, reading, partiall
 Conversations support create, list and read with 1–8 ordered Bot IDs, plus rename, pin/unpin, mark-read position and delete. The local thread-run API executes those Bots sequentially, passing each Bot the preceding transcript and recording the responding Bot ID on each assistant message. Deleting a conversation also deletes its local thread and transcript. The `discardFailedStart=true` option is stricter: it only removes an empty conversation. The app-facing group-conversation and realtime lifecycle is still gated off pending the upstream WebSocket, join-token and full shared-conversation API integration. The standalone local thread-run API has durable SSE replay and cancellation, but it is not wire-compatible with the upstream Phoenix Channels threadStream.
 
 These are local-mode capabilities, not a claim of full OpenBot API parity. Generative UI is enabled for the app's existing compiled gallery tools and sandboxed renderer. Custom Playground source is stored and published, but app-side custom Playground rendering and local component data functions still need end-to-end verification.
+
+## Phase 7: local runtime verification
+
+Start the model server first, then run `scripts/start-local-backend.ps1` in one PowerShell window. The launcher queries `/models` and, when the endpoint returns OpenAI-compatible `data[].id` values, verifies that `LOCAL_LLM_MODEL` exactly matches an installed model. It also defaults the backend listener to `127.0.0.1:3210`.
+
+In a second terminal, run the real integration smoke test:
+
+```powershell
+bun run local:backend:smoke
+```
+
+The smoke test checks, in order:
+
+1. The model server's `/models` endpoint and exact model ID selected by the backend.
+2. Backend health and CopilotKit v2 `/info` agent discovery.
+3. A real streamed generation through the backend's thread-run API.
+4. Durable run status, event cursor, assistant transcript and thread run history.
+
+It creates a conversation titled `Local model smoke test` and leaves it in the local SQLite database for inspection. It does not call hosted model APIs. The model server and backend must already be running; model generation can take up to `LOCAL_LLM_TIMEOUT_MS`.
+
+This smoke test is intentionally not run in hosted GitHub CI because CI has no access to your Windows machine's Foundry Local process, local GPU or private LAN model gateway. CI continues to run deterministic mocked-model tests and strict typechecks. A successful CI run is not evidence of real inference; the smoke test's successful output on your machine is the required local-model evidence.
