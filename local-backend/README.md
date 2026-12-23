@@ -120,7 +120,7 @@ The tests cover the local page, health, thread and memory persistence, memory co
 
 - Single-user local mode only. The personal-edition profile is a local owner identity, not a sign-in system; there is no multi-user boundary yet.
 - The v2 compatibility surface is intentionally partial: profile/deployment bootstrap, Bot list/detail/create, single-Bot conversation create/list/read, and thread create/check are implemented. Bot update/delete, skills, approvals, attachments, browser/computer services, websocket events, artifacts and the remaining app API domains are not yet implemented.
-- A Bot can be created and registered with the runtime dynamically, but Bot configuration is currently limited to its name, title, role description, visibility and optional instructions. The local runtime currently provides model chat, not the full server-side tool execution stack.
+- A Bot can be created and registered with the runtime dynamically. User-created Bot configuration currently covers its name, title, role description and visibility; the personal starter Bot has its own fixed local instructions. The local runtime currently provides model chat, not the full server-side tool execution stack.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
 - The current memory API stores only facts explicitly submitted to it; automatic memory extraction, review/forget UI, vector embeddings and per-user isolation are not implemented yet.
 - Tool calling and computer/MCP execution are not implemented in this first slice. The assistant is instructed not to claim it executed tools.
