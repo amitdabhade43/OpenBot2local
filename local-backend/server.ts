@@ -1060,7 +1060,11 @@ export function createLocalApi(
       const id=decodeURIComponent(attachmentDetail[2]);
       const row=db.query("SELECT name,mime_type AS mimeType,size_bytes AS sizeBytes,content FROM local_attachments WHERE id=?").get(id) as {name:string;mimeType:string;sizeBytes:number;content:Uint8Array}|null;
       if(!row)return respond({error:"Attachment not found."},404);
-      if(request.method==="GET")return new Response(row.content,{headers:{"Content-Type":row.mimeType,"Content-Length":String(row.sizeBytes),"Content-Disposition":'attachment; filename="'+row.name.replace(/["\\\\\r\n]/g,"_")+'"',"Cache-Control":"no-store",...cors}});
+      if(request.method==="GET") {
+        const bytes = new Uint8Array(row.sizeBytes);
+        bytes.set(row.content);
+        return new Response(bytes.buffer,{headers:{"Content-Type":row.mimeType,"Content-Length":String(row.sizeBytes),"Content-Disposition":'attachment; filename="'+row.name.replace(/["\\\\\r\n]/g,"_")+'"',"Cache-Control":"no-store",...cors}});
+      }
       if(request.method==="DELETE"){db.query("DELETE FROM local_attachments WHERE id=?").run(id);return new Response(null,{status:204,headers:cors});}
     }
     const conversationFiles=path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations\/([^/]+)\/files$/);
