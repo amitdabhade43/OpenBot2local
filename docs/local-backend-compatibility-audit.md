@@ -40,10 +40,11 @@ A local runtime endpoint alone is not full OpenBot parity. The existing frontend
 ## Current verified status
 
 - The standalone `local-backend` chat, SQLite persistence, manual memory endpoint and local model streaming are an initial vertical slice.
-- It is not wired into the existing `CopilotKitProvider` or the existing OpenBot API client.
+- The official CopilotKit v2 multi-route runtime is now mounted at `/api/copilotkit` in the local Bun backend. The existing `CopilotProvider` has an opt-in `VITE_OPENBOT_LOCAL_BACKEND_URL` override; its default route remains unchanged.
+- This wires agent discovery and AG-UI run transport, but does not replace the existing OpenBot API client or authenticated application bootstrap.
 - It does not yet implement the full runtime contract, Bot management, MCP execution, approvals, computer/browser services, artifact services, or the other OpenBot API domains.
-- Bun tests, frontend typecheck/build, Windows startup and real Foundry Local inference have not yet been verified in the assistant execution environment. Do not describe the branch as production-ready until these gates pass.
+- Focused tests now include CopilotKit `/info` discovery and route delegation, but they have not been executed in this editing environment. Frontend typecheck/build, Windows startup and real Foundry Local inference also remain unverified. Do not describe the branch as production-ready until these gates pass.
 
 ## First implementation gate
 
-Before switching the existing provider, implement and test the runtime contract against the exact installed SDK version. Then connect a minimal existing OpenBot conversation screen in local mode, preserving the rest of the UI behind explicit unsupported-feature handling. Do not remove the current provider or alter the default deployment path until the local mode passes those tests.
+The official runtime adapter is now implemented against the repository's pinned `@copilotkit/runtime` 1.92.0 dependency, and the provider has an opt-in URL override. Next, connect a minimal existing conversation screen in local mode without relying on the unavailable REST server: replace thread creation/validation and message history with the local SQLite API, then add explicit local capability handling. Keep the default deployment path unchanged. After that, migrate remaining API domains behind clear capability gates; do not imply Bot/computer/MCP/approval/artifact parity until each browser flow and authorization test exists.
