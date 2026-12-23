@@ -916,7 +916,7 @@ export function createLocalApi(
       if (request.method === "GET") {
         const row = readSkill();
         if (!row) return respond({ error:"Skill not found.",code:"SKILL_NOT_FOUND" },404);
-        return respond({ skill: { slug:row.slug,title:row.title,summary:row.summary,instructions:row.instructions,tools:JSON.parse(row.toolsJson),ownerId:row.ownerId,botIds:JSON.parse(row.botIdsJson),usableOnYourBots:row.usable===1,files:JSON.parse(row.filesJson),importedFrom:null } });
+        return respond({ slug:row.slug,title:row.title,summary:row.summary,instructions:row.instructions,tools:JSON.parse(row.toolsJson),ownerId:row.ownerId,botIds:JSON.parse(row.botIdsJson),usableOnYourBots:row.usable===1,files:JSON.parse(row.filesJson),importedFrom:null });
       }
       if (request.method === "PUT" || request.method === "PATCH") {
         const body = await request.json().catch(() => null) as Record<string,unknown>|null;
