@@ -80,8 +80,11 @@ const appPort = listenPort(
 if (!appPort.ok) {
   throw new Error(appPort.reason.replace(/^PORT /, "APP_PORT "));
 }
+const localApiPort = appEnvironment.VITE_OPENBOT_LOCAL_BACKEND_URL
+  ? appEnvironment.SERVER_PORT
+  : undefined;
 const apiPort = listenPort(
-  process.env.SERVER_PORT ?? appEnvironment.SERVER_PORT ?? rootEnvironment.SERVER_PORT,
+  localApiPort ?? process.env.SERVER_PORT ?? appEnvironment.SERVER_PORT ?? rootEnvironment.SERVER_PORT,
   3001,
 );
 if (!apiPort.ok) {
