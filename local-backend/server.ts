@@ -369,50 +369,6 @@ export function createLocalApi(
       return new Response(result.body, { status: result.status, headers });
     };
 
-    if (path === "/api/local/v1/mcp" && request.method === "POST") {
-      const rpc = await request.json().catch(() => null) as { jsonrpc?: string; id?: string | number; method?: string; params?: Record<string, unknown> } | null;
-      if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string")
-        return respond({ jsonrpc: "2.0", id: rpc?.id ?? null, error: { code: -32600, message: "Invalid JSON-RPC request." } }, 400);
-      const rpcResult = (result: unknown) => respond({ jsonrpc: "2.0", id: rpc.id ?? null, result });
-      const rpcError = (code: number, message: string) => respond({ jsonrpc: "2.0", id: rpc.id ?? null, error: { code, message } }, 200);
-      if (rpc.method === "notifications/initialized") return new Response(null, { status: 202, headers: { "Cache-Control": "no-store", ...cors } });
-      if (rpc.method === "initialize") return rpcResult({
-        protocolVersion: typeof rpc.params?.protocolVersion === "string" ? rpc.params.protocolVersion : "2025-03-26",
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "openbot-local-tools", version: "1.0.0" },
-        instructions: "Tools are local to this OpenBot instance. Tool permissions are per Bot; memory.save requires explicit user approval.",
-      });
-      if (rpc.method === "ping") return rpcResult({});
-      if (rpc.method === "tools/list") {
-        const botId = request.headers.get("x-openbot-bot-id") ?? "personal-assistant";
-        const rows = db.query("SELECT tool_name AS name,allowed FROM local_tool_permissions WHERE bot_id=?").all(botId) as { name: string; allowed: number }[];
-        const permissions = Object.fromEntries(rows.map((row) => [row.name, row.allowed === 1]));
-        return rpcResult({ tools: toolCatalog.map((tool) => ({
-          name: tool.name, description: tool.description, inputSchema: tool.inputSchema,
-          annotations: { readOnlyHint: tool.name !== "memory.save", destructiveHint: false, openWorldHint: false },
-          _meta: { openbotAllowed: permissions[tool.name] ?? ["calculator.evaluate","memory.search"].includes(tool.name), approvalRequired: tool.approvalRequired },
-        })) });
-      }
-      if (rpc.method === "tools/call") {
-        const name = rpc.params?.name;
-        const args = rpc.params?.arguments;
-        if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args))
-          return rpcError(-32602, "tools/call requires a tool name and object arguments.");
-        const botId = request.headers.get("x-openbot-bot-id") ?? "personal-assistant";
-        const threadId = request.headers.get("x-openbot-thread-id") ?? undefined;
-        const internal = await handle(new Request("http://localhost/api/local/v1/tools/" + encodeURIComponent(name) + "/execute", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ botId, threadId, arguments: args }),
-        }));
-        const payload = await internal.json().catch(() => ({ error: "Tool returned an unreadable response." }));
-        return rpcResult({
-          content: [{ type: "text", text: JSON.stringify(payload) }],
-          ...(internal.status >= 400 ? { isError: true } : {}),
-        });
-      }
-      return rpcError(-32601, "Method not found.");
-    }
-
     if (path === "/" && request.method === "GET") {
       return new Response(Bun.file(new URL("./index.html", import.meta.url)), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
@@ -957,6 +913,50 @@ export function createLocalApi(
       { name: "memory.search", description: "Search user-approved local memories.", approvalRequired: false, inputSchema: { type: "object", properties: { query: { type: "string", maxLength: 500 } }, required: ["query"], additionalProperties: false } },
       { name: "memory.save", description: "Save a memory after explicit user approval.", approvalRequired: true, inputSchema: { type: "object", properties: { content: { type: "string", maxLength: 4000 }, title: { type: "string", maxLength: 160 } }, required: ["content"], additionalProperties: false } },
     ] as const;
+    if (path === "/api/local/v1/mcp" && request.method === "POST") {
+      const rpc = await request.json().catch(() => null) as { jsonrpc?: string; id?: string | number; method?: string; params?: Record<string, unknown> } | null;
+      if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string")
+        return respond({ jsonrpc: "2.0", id: rpc?.id ?? null, error: { code: -32600, message: "Invalid JSON-RPC request." } }, 400);
+      const rpcResult = (result: unknown) => respond({ jsonrpc: "2.0", id: rpc.id ?? null, result });
+      const rpcError = (code: number, message: string) => respond({ jsonrpc: "2.0", id: rpc.id ?? null, error: { code, message } }, 200);
+      if (rpc.method === "notifications/initialized") return new Response(null, { status: 202, headers: { "Cache-Control": "no-store", ...cors } });
+      if (rpc.method === "initialize") return rpcResult({
+        protocolVersion: typeof rpc.params?.protocolVersion === "string" ? rpc.params.protocolVersion : "2025-03-26",
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "openbot-local-tools", version: "1.0.0" },
+        instructions: "Tools are local to this OpenBot instance. Tool permissions are per Bot; memory.save requires explicit user approval.",
+      });
+      if (rpc.method === "ping") return rpcResult({});
+      if (rpc.method === "tools/list") {
+        const botId = request.headers.get("x-openbot-bot-id") ?? "personal-assistant";
+        const rows = db.query("SELECT tool_name AS name,allowed FROM local_tool_permissions WHERE bot_id=?").all(botId) as { name: string; allowed: number }[];
+        const permissions = Object.fromEntries(rows.map((row) => [row.name, row.allowed === 1]));
+        return rpcResult({ tools: toolCatalog.map((tool) => ({
+          name: tool.name, description: tool.description, inputSchema: tool.inputSchema,
+          annotations: { readOnlyHint: tool.name !== "memory.save", destructiveHint: false, openWorldHint: false },
+          _meta: { openbotAllowed: permissions[tool.name] ?? ["calculator.evaluate","memory.search"].includes(tool.name), approvalRequired: tool.approvalRequired },
+        })) });
+      }
+      if (rpc.method === "tools/call") {
+        const name = rpc.params?.name;
+        const args = rpc.params?.arguments;
+        if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args))
+          return rpcError(-32602, "tools/call requires a tool name and object arguments.");
+        const botId = request.headers.get("x-openbot-bot-id") ?? "personal-assistant";
+        const threadId = request.headers.get("x-openbot-thread-id") ?? undefined;
+        const internal = await handle(new Request("http://localhost/api/local/v1/tools/" + encodeURIComponent(name) + "/execute", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ botId, threadId, arguments: args }),
+        }));
+        const payload = await internal.json().catch(() => ({ error: "Tool returned an unreadable response." }));
+        return rpcResult({
+          content: [{ type: "text", text: JSON.stringify(payload) }],
+          ...(internal.status >= 400 ? { isError: true } : {}),
+        });
+      }
+      return rpcError(-32601, "Method not found.");
+    }
+
     const toolsCollection = path.match(/^\/api\/local\/v1\/tools$/);
     if (toolsCollection && request.method === "GET") return respond({ tools: toolCatalog });
     const botTools = path.match(/^\/api\/local\/v1\/bots\/([^/]+)\/tools$/);
