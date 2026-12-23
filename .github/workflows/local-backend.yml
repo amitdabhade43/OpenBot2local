@@ -7,6 +7,7 @@ on:
     paths:
       - "local-backend/**"
       - "app/src/lib/copilot/**"
+      - "app/src/lib/channels/**"
       - "app/.env.local.example"
       - "app/vite.config.ts"
       - "scripts/start-local-backend.ps1"
@@ -17,6 +18,7 @@ on:
     paths:
       - "local-backend/**"
       - "app/src/lib/copilot/**"
+      - "app/src/lib/channels/**"
       - "app/.env.local.example"
       - "scripts/start-local-backend.ps1"
       - ".env.local.example"
