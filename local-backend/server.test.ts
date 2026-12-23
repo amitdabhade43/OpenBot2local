@@ -688,4 +688,80 @@ describe("OpenBot local backend", () => {
     expect(duplicate.status).toBe(409);
   });
 
+  it("supports local skills CRUD with partial tool updates", async () => {
+    const { handler, db } = setup();
+    const base = "http://localhost/api/v2/organizations/default/skills";
+    const saved = await handler(new Request(base + "/standup", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Standup", summary: "Daily update", instructions: "Summarize my work.", tools: ["calendar/list", "github/pulls"] }),
+    }));
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ slug: "standup", ownerId: "local-user", tools: ["calendar/list", "github/pulls"] });
+    const patched = await handler(new Request(base + "/standup", {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Daily standup", addTools: ["github/issues"], removeTools: ["calendar/list"] }),
+    }));
+    expect(await patched.json()).toMatchObject({ title: "Daily standup", tools: ["github/pulls", "github/issues"] });
+    const listed = await handler(new Request(base));
+    expect(await listed.json()).toMatchObject({ skills: [expect.objectContaining({ slug: "standup" })], nextCursor: null });
+    expect(db.query("SELECT instructions FROM local_skills WHERE slug='standup'").get()).toEqual({ instructions: "Summarize my work." });
+    expect((await handler(new Request(base + "/standup", { method: "DELETE" }))).status).toBe(204);
+  });
+
+  it("creates versioned artifacts and rejects stale content writes", async () => {
+    const { handler, db } = setup();
+    const base = "http://localhost/api/v2/organizations/default/artifacts";
+    const created = await handler(new Request(base, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Local plan", kind: "document", content: { markdown: "# Plan" }, note: "First draft" }),
+    }));
+    expect(created.status).toBe(201);
+    expect(created.headers.get("ETag")).toBe('"1"');
+    const body = await created.json() as { artifact: { id: string; currentVersion: number }; version: { number: number; bytes: number } };
+    expect(body).toMatchObject({ artifact: { title: "Local plan", kind: "document", currentVersion: 1, canEdit: true }, version: { number: 1, current: true } });
+    const contentUrl = base + "/" + body.artifact.id + "/content";
+    const stale = await handler(new Request(contentUrl, {
+      method: "PUT", headers: { "Content-Type": "application/json", "If-Match": '"0"' },
+      body: JSON.stringify({ content: { markdown: "# Stale" } }),
+    }));
+    expect(stale.status).toBe(428);
+    const saved = await handler(new Request(contentUrl, {
+      method: "PUT", headers: { "Content-Type": "application/json", "If-Match": '"1"' },
+      body: JSON.stringify({ content: { markdown: "# Updated" }, note: "Revised" }),
+    }));
+    expect(saved.status).toBe(200);
+    expect(saved.headers.get("ETag")).toBe('"2"');
+    const conflict = await handler(new Request(contentUrl, {
+      method: "PUT", headers: { "Content-Type": "application/json", "If-Match": '"1"' },
+      body: JSON.stringify({ content: { markdown: "# Conflict" } }),
+    }));
+    expect(conflict.status).toBe(412);
+    const versions = await handler(new Request(base + "/" + body.artifact.id + "/versions"));
+    expect(await versions.json()).toMatchObject({ versions: [{ number: 2, current: true }, { number: 1, current: false }] });
+    const read = await handler(new Request(contentUrl));
+    expect(await read.json()).toMatchObject({ content: { markdown: "# Updated" }, version: { number: 2 } });
+    expect(db.query("SELECT COUNT(*) AS count FROM local_artifact_versions WHERE artifact_id=?").get(body.artifact.id)).toEqual({ count: 2 });
+  });
+
+  it("stores conversation attachments as private local blobs and lists them", async () => {
+    const { handler, db } = setup();
+    const conversationResponse = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: ["personal-assistant"] }),
+    }));
+    const { conversation } = await conversationResponse.json() as { conversation: { id: string } };
+    const form = new FormData();
+    form.set("file", new File(["hello local attachment"], "notes.txt", { type: "text/plain" }));
+    form.set("uploadGroup", "composer-1");
+    const uploaded = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id + "/attachments", { method: "POST", body: form }));
+    expect(uploaded.status).toBe(201);
+    const { attachment } = await uploaded.json() as { attachment: { id: string; name: string; sizeBytes: number } };
+    expect(attachment).toMatchObject({ name: "notes.txt", sizeBytes: 22 });
+    const downloaded = await handler(new Request("http://localhost/api/v2/organizations/default/attachments/" + attachment.id));
+    expect(await downloaded.text()).toBe("hello local attachment");
+    const files = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id + "/files"));
+    expect(await files.json()).toMatchObject({ files: [expect.objectContaining({ id: attachment.id, name: "notes.txt" })], artifacts: [], links: [] });
+    expect(db.query("SELECT size_bytes AS sizeBytes FROM local_attachments WHERE id=?").get(attachment.id)).toEqual({ sizeBytes: 22 });
+  });
+
 });
