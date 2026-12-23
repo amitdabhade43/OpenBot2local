@@ -1151,7 +1151,7 @@ export function createLocalApi(
                   .all(runId, lastId) as { seq: number; eventType: string; payloadJson: string }[];
                 for (const row of rows) {
                   lastId = row.seq;
-                  controller.enqueue(encoder.encode("id: " + row.seq + "\\ndata: " + row.payloadJson + "\\n\\n"));
+                  controller.enqueue(encoder.encode("id: " + row.seq + "\ndata: " + row.payloadJson + "\n\n"));
                 }
                 const current = db.query("SELECT status FROM runs WHERE id=?").get(runId) as { status: string } | null;
                 if (!current || current.status !== "running") {
@@ -1222,7 +1222,7 @@ export function createLocalApi(
             const payload = { type, ...fields, runId };
             const inserted = db.query("INSERT INTO run_events(run_id,event_type,payload_json,created_at) VALUES(?,?,?,?) RETURNING seq")
               .get(runId, type, JSON.stringify(payload), createdAt) as { seq: number };
-            if (!closed) controller.enqueue(encoder.encode("id: " + inserted.seq + "\\ndata: " + JSON.stringify({ ...payload, eventId: inserted.seq }) + "\\n\\n"));
+            if (!closed) controller.enqueue(encoder.encode("id: " + inserted.seq + "\ndata: " + JSON.stringify({ ...payload, eventId: inserted.seq }) + "\n\n"));
           };
           void (async () => {
             emit("RUN_STARTED", { threadId, botIds: selectedBotIds });
@@ -1238,10 +1238,10 @@ export function createLocalApi(
                   `You are Bot "${bot.name}" in this conversation.`,
                   bot.title ? `Purpose: ${bot.title}` : "",
                   bot.roleDescription ? `Role: ${bot.roleDescription}` : "",
-                  bot.instructions ? `Bot-specific instructions:\\n${bot.instructions}` : "",
+                  bot.instructions ? `Bot-specific instructions:\n${bot.instructions}` : "",
                   index > 0 ? "Build on previous Bots' answers. Add distinct expertise; avoid repeating them." : "Provide the first response to the user's request.",
                   "Do not invent delegation, tool execution, or results.",
-                ].filter(Boolean).join("\\n\\n");
+                ].filter(Boolean).join("\n\n");
                 emit("TEXT_MESSAGE_START", { messageId, role: "assistant", botId: bot.id, botName: bot.name, sequence: index });
                 for await (const delta of modelDeltas([{ role: "system", content: system }, ...transcript], config, fetcher, abortController.signal)) {
                   answer += delta;
