@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
-import { createLocalCopilotRuntime } from "./copilotkit-runtime";
+import { createLocalCopilotRuntime, type LocalCopilotRuntimeHandler } from "./copilotkit-runtime";
 
 type LocalConfig = {
   modelBaseUrl: string;
@@ -224,7 +224,7 @@ export function createLocalApi(
   db: Database,
   config: LocalConfig = DEFAULT_CONFIG,
   fetcher: typeof fetch = fetch,
-  copilotRuntime?: (request: Request) => Promise<Response>,
+  copilotRuntime?: LocalCopilotRuntimeHandler,
 ) {
   return async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -338,6 +338,7 @@ export function createLocalApi(
         const id = "agent_" + crypto.randomUUID();
         db.query("INSERT INTO local_bots(id,name,title,role_description,visibility,instructions,created_at) VALUES(?,?,?,?,?,?,?)")
           .run(id, name, title, roleDescription, visibility, instructions ?? null, new Date().toISOString());
+        copilotRuntime?.registerAgent?.(id);
         return respond({ bot: localBot({ id, name, title, roleDescription, visibility, ...(instructions === undefined ? {} : { instructions }) }) }, 201);
       }
       const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
