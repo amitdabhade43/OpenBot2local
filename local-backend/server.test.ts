@@ -306,6 +306,93 @@ describe("OpenBot local backend", () => {
     ]);
   });
 
+  it("partially updates a local Bot and refreshes its runtime agent", async () => {
+    const db = openLocalDatabase(":memory:");
+    databases.push(db);
+    const runtime = createLocalCopilotRuntime({ modelBaseUrl: "http://127.0.0.1:52072/v1", modelName: "test-model", apiKey: "local-only" }, db);
+    const handler = createLocalApi(db, { modelBaseUrl: "http://127.0.0.1:52072/v1", modelName: "test-model", apiKey: "local-only", requestTimeoutMs: 5000 }, fetch, runtime);
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/bots", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Before", title: "Initial", roleDescription: "Initial role", visibility: "private" }),
+    }));
+    const { bot } = await created.json() as { bot: { id: string } };
+    const updated = await handler(new Request("http://localhost/api/v2/organizations/default/bots/" + bot.id, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "After" }),
+    }));
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ bot: { id: bot.id, name: "After", title: "Initial", roleDescription: "Initial role" } });
+    const infoResponse = await runtime(new Request("http://localhost/api/copilotkit/info"));
+    const info = await infoResponse.json() as { agents: Record<string, unknown> };
+    expect(info.agents).toHaveProperty(bot.id);
+  });
+
+  it("protects the built-in Bot and deletes user-created Bots from the runtime", async () => {
+    const db = openLocalDatabase(":memory:");
+    databases.push(db);
+    const runtime = createLocalCopilotRuntime({ modelBaseUrl: "http://127.0.0.1:52072/v1", modelName: "test-model", apiKey: "local-only" }, db);
+    const handler = createLocalApi(db, { modelBaseUrl: "http://127.0.0.1:52072/v1", modelName: "test-model", apiKey: "local-only", requestTimeoutMs: 5000 }, fetch, runtime);
+    const protectedResponse = await handler(new Request("http://localhost/api/v2/organizations/default/bots/personal-assistant", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Changed" }) }));
+    expect(protectedResponse.status).toBe(403);
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/bots", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Temporary", roleDescription: "Temporary Bot" }),
+    }));
+    const { bot } = await created.json() as { bot: { id: string } };
+    const deleted = await handler(new Request("http://localhost/api/v2/organizations/default/bots/" + bot.id, { method: "DELETE" }));
+    expect(deleted.status).toBe(204);
+    const info = await (await runtime(new Request("http://localhost/api/copilotkit/info"))).json() as { agents: Record<string, unknown> };
+    expect(info.agents).not.toHaveProperty(bot.id);
+    const detail = await handler(new Request("http://localhost/api/v2/organizations/default/bots/" + bot.id));
+    expect(detail.status).toBe(404);
+  });
+
+  it("renames and pins conversations, records read position, and deletes transcript data", async () => {
+    const { handler, db } = setup();
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: ["personal-assistant"] }),
+    }));
+    const { conversation } = await created.json() as { conversation: { id: string; threadId: string } };
+    persistCopilotMessages(db, conversation.threadId, "manage-run", [
+      { id: "manage-user", role: "user", content: "Keep this message" },
+      { id: "manage-assistant", role: "assistant", content: "Saved answer" },
+    ]);
+    const update = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Project notes", pinned: true }),
+    }));
+    expect(await update.json()).toEqual({ summary: "Project notes", pinned: true });
+    const markRead = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id + "/mark-read", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId: "manage-assistant" }),
+    }));
+    expect(markRead.status).toBe(204);
+    const listed = await handler(new Request("http://localhost/api/v2/organizations/default/conversations"));
+    expect(await listed.json()).toMatchObject({
+      conversations: [{ id: conversation.id, summary: "Project notes", pinned: true, lastReadMessageId: "manage-assistant" }],
+    });
+    const deleted = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id, { method: "DELETE" }));
+    expect(deleted.status).toBe(204);
+    expect(db.query("SELECT id FROM threads WHERE id=?").get(conversation.threadId)).toBeNull();
+    const repeated = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id, { method: "DELETE" }));
+    expect(repeated.status).toBe(204);
+  });
+
+  it("refuses failed-start discard when a conversation already has messages", async () => {
+    const { handler, db } = setup();
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ botIds: ["personal-assistant"] }),
+    }));
+    const { conversation } = await created.json() as { conversation: { id: string; threadId: string } };
+    persistCopilotMessages(db, conversation.threadId, "discard-run", [
+      { id: "discard-user", role: "user", content: "Already sent" },
+    ]);
+    const response = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id + "?discardFailedStart=true", { method: "DELETE" }));
+    expect(response.status).toBe(409);
+  });
+
   it("rejects duplicate run identifiers", async () => {
     const { handler } = setup(async () => new Response("data: [DONE]\n\n"));
     const created = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
