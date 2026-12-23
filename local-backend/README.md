@@ -4,7 +4,8 @@ This is the first source-available backend component for the fully local edition
 
 ## Current scope
 
-- Local SQLite database for threads, messages, runs and explicitly saved memories.
+- Local SQLite database for threads, messages, runs, explicitly saved memories and user-created Bots.
+- Initial compatibility endpoints for the existing app's personal-edition bootstrap: deployment capabilities, the local owner profile, and Bot list/create under the existing `/api/v2/organizations/default/...` routes.
 - OpenAI-compatible streaming chat completions against a local model endpoint.
 - The official CopilotKit v2 multi-route runtime at `/api/copilotkit`, using the installed `@copilotkit/runtime` SDK and AG-UI protocol.
 - Existing app conversation thread creation, validation and transcript reads can use the local SQLite API when local runtime mode is enabled.
@@ -13,7 +14,7 @@ This is the first source-available backend component for the fully local edition
 - Relevant saved memories are added to the model's system context.
 - Binds to loopback by default; no remote listener or cloud dependency.
 
-A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app's CopilotKit provider can also be pointed at the official local runtime (instructions below), so the app's agent discovery and AG-UI run transport no longer need CopilotKit Intelligence. This does **not** replace the rest of OpenBot's API server: authentication, Bot management, conversation REST persistence, computer/browser services, MCP grants, approvals, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
+A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app's CopilotKit provider can also be pointed at the official local runtime (instructions below), so the AG-UI run transport no longer needs CopilotKit Intelligence. The first API-compatibility slice now answers deployment/profile bootstrap and Bot list/create calls on the same REST paths the frontend already uses. This does **not** replace the rest of OpenBot's API server: authentication, Bot management, conversation REST persistence, computer/browser services, MCP grants, approvals, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
 
 ## Requirements
 
@@ -77,6 +78,10 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Local backend health |
+| GET | `/api/v2/organizations/default/deployment` | Personal-edition feature and sign-in capabilities |
+| GET | `/api/v2/organizations/default/people/me` | Local owner profile |
+| GET | `/api/v2/organizations/default/bots` | List local Bots |
+| POST | `/api/v2/organizations/default/bots` | Create a local Bot |
 | POST | `/api/local/v1/threads` | Create a conversation |
 | GET | `/api/local/v1/threads` | List conversations |
 | GET | `/api/local/v1/threads/{id}/messages` | Read persisted messages |
@@ -95,7 +100,8 @@ The tests cover the local page, health, thread and memory persistence, memory co
 
 ## Security and current limitations
 
-- Single-user local mode only. There is no login or multi-user boundary yet.
+- Single-user local mode only. The personal-edition profile is a local owner identity, not a sign-in system; there is no multi-user boundary yet.
+- The v2 compatibility surface is intentionally partial: Bot create/list and profile/deployment bootstrap are implemented, but Bot update/delete, skills, agent configuration, and the remaining app API domains are not yet implemented.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
 - The current memory API stores only facts explicitly submitted to it; automatic memory extraction, review/forget UI, vector embeddings and per-user isolation are not implemented yet.
 - Tool calling and computer/MCP execution are not implemented in this first slice. The assistant is instructed not to claim it executed tools.
