@@ -167,7 +167,7 @@ const serving = {
   strictPort: true,
   proxy: {
     "/api": {
-      target: `http://localhost:${apiPort.port}`,
+      target: `http://127.0.0.1:${apiPort.port}`,
       /*
        * Sockets too. The server hands a client the CopilotKit Intelligence gateway's socket as a
        * path on OpenBot's own address (`/api/intelligence/client`), and the page resolves a path
