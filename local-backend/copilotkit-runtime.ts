@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import {
   BuiltInAgent,
   CopilotRuntime,
@@ -10,13 +11,71 @@ export type LocalRuntimeConfig = {
   apiKey: string;
 };
 
+type RuntimeMessage = {
+  id?: unknown;
+  role?: unknown;
+  content?: unknown;
+};
+
+function messageText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value.map((part) => {
+      if (part && typeof part === "object" && "text" in part) {
+        return String((part as { text?: unknown }).text ?? "");
+      }
+      return "";
+    }).join("");
+  }
+  return "";
+}
+
+/** Persist the user/assistant transcript emitted by the official runtime. */
+export function persistCopilotMessages(
+  db: Database,
+  threadId: string | undefined,
+  runId: string | undefined,
+  input: unknown[],
+): void {
+  if (!threadId) return;
+  const now = new Date().toISOString();
+  const messages = input.map((value) => {
+    const message = (value && typeof value === "object" ? value : {}) as RuntimeMessage;
+    const role = message.role;
+    const content = messageText(message.content);
+    if ((role !== "user" && role !== "assistant") || !content.trim()) return null;
+    return {
+      id: typeof message.id === "string" && message.id ? message.id : crypto.randomUUID(),
+      role,
+      content,
+    };
+  }).filter((message): message is { id: string; role: "user" | "assistant"; content: string } => message !== null);
+
+  const firstUser = messages.find((message) => message.role === "user");
+  const title = firstUser?.content.slice(0, 120) || "New conversation";
+  db.query(
+    "INSERT INTO threads(id,title,created_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at",
+  ).run(threadId, title, now, now);
+
+  const effectiveRunId = runId || crypto.randomUUID();
+  db.query("INSERT OR IGNORE INTO runs(id,thread_id,status,created_at) VALUES(?,?,?,?)")
+    .run(effectiveRunId, threadId, "completed", now);
+  for (const message of messages) {
+    db.query(
+      "INSERT OR IGNORE INTO messages(id,thread_id,run_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+    ).run(message.id, threadId, effectiveRunId, message.role, message.content, now);
+  }
+  db.query("UPDATE runs SET status='completed' WHERE id=?").run(effectiveRunId);
+  db.query("UPDATE threads SET updated_at=? WHERE id=?").run(now, threadId);
+}
+
 /**
  * Creates the supported CopilotKit v2 multi-route runtime on the local machine.
  *
  * The runtime is self-hosted and uses the same OpenAI-compatible endpoint as the
  * standalone local chat. CopilotKit Intelligence is deliberately not configured.
  */
-export function createLocalCopilotRuntime(config: LocalRuntimeConfig) {
+export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Database) {
   const baseUrl = config.modelBaseUrl.replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(baseUrl)) {
     throw new Error("LOCAL_LLM_BASE_URL must be an absolute HTTP(S) URL.");
@@ -45,6 +104,11 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig) {
 
   const runtime = new CopilotRuntime({
     agents: { default: agent },
+    ...(db ? {
+      afterRequestMiddleware: async ({ messages, threadId, runId }) => {
+        persistCopilotMessages(db, threadId, runId, messages as unknown[]);
+      },
+    } : {}),
   });
 
   return createCopilotRuntimeHandler({
