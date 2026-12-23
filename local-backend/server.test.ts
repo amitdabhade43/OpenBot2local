@@ -457,7 +457,7 @@ describe("OpenBot local backend", () => {
       body: JSON.stringify({ components: [{ name: "showSummaryCard", title: "Summary card", kind: "card", description: "Show a concise summary." }] }),
     }));
     expect(announce.status).toBe(200);
-    expect(await announce.json()).toMatchObject({ components: [{ name: "showSummaryCard", kind: "card" }] });
+    expect(await announce.json()).toEqual({ added: ["showSummaryCard"] });
     const listed = await handler(new Request(base));
     expect(await listed.json()).toMatchObject({ components: [{ name: "showSummaryCard", published: 1 }] });
     const draft = await handler(new Request(base + "/showSummaryCard/draft", {
