@@ -126,7 +126,7 @@ Run the focused tests with:
 bun run local:backend:test
 ```
 
-The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery, dynamic local Bot registration, route delegation, personal-edition profile/Bot APIs, conversation create/list/read, thread create/check, runtime transcript persistence and full/incremental/older-page transcript reads. The runtime discovery test does not call the model; a real agent run still requires the configured model endpoint.
+The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery, dynamic local Bot registration, route delegation, personal-edition profile/Bot APIs, conversation create/list/read, sequential multi-Bot runs and message attribution, component announcement/drafts/publication, Playground creation, per-Bot component grants and call-time checks, thread create/check, runtime transcript persistence and full/incremental/older-page transcript reads. Model calls in these tests use a mocked endpoint; a real run still requires the configured local model endpoint.
 
 ## Security and current limitations
 
@@ -144,6 +144,6 @@ The tests cover the local page, health, thread and memory persistence, memory co
 
 The local REST compatibility layer supports creating, listing, reading, partially updating, and deleting user-created local Bots. Updating a Bot's name, title, role description, or visibility refreshes its local runtime agent. The built-in Personal Assistant is protected from modification and deletion. Deleting a custom Bot removes it from Bot discovery and runtime registration; existing conversation transcripts remain stored and are marked inactive.
 
-Single-Bot conversations support create, list, read, rename, pin/unpin, mark-read position, and delete. Deleting a conversation also deletes its local thread and transcript. The `discardFailedStart=true` option is stricter: it only removes an empty conversation. Changing a conversation's Bot and multi-Bot group conversations are not yet supported.
+Conversations support create, list and read with 1–8 ordered Bot IDs, plus rename, pin/unpin, mark-read position and delete. The local thread-run API executes those Bots sequentially, passing each Bot the preceding transcript and recording the responding Bot ID on each assistant message. Deleting a conversation also deletes its local thread and transcript. The `discardFailedStart=true` option is stricter: it only removes an empty conversation. The app-facing group-conversation and realtime lifecycle is still gated off pending its remaining API/socket integration.
 
 These are local-mode capabilities, not a claim of full OpenBot API parity. Generative UI is enabled for the app's existing compiled gallery tools and sandboxed renderer. Custom Playground source is stored and published, but app-side custom Playground rendering and local component data functions still need end-to-end verification.
