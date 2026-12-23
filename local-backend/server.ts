@@ -336,7 +336,7 @@ export function createLocalApi(
         partialBotChanges: true,
         runStop: true,
         learning: false,
-        sharedConversations: true,
+        sharedConversations: false,
         partialComponentDraftChanges: true,
         attachmentLimits: { imageBytes: 10_485_760, documentBytes: 10_485_760, fileBytes: 10_485_760 },
       });
@@ -651,8 +651,17 @@ export function createLocalApi(
         return respond({ added });
       }
       if (!name && request.method === "GET") {
-        const rows = db.query("SELECT * FROM local_components ORDER BY kind,title,name").all() as Record<string, unknown>[];
-        return respond({ components: rows.map(componentResponse), nextCursor: null });
+        const kind = url.searchParams.get("kind");
+        const view = url.searchParams.get("view");
+        let rows = db.query("SELECT * FROM local_components ORDER BY kind,title,name").all() as Record<string, unknown>[];
+        if (kind) rows = rows.filter((row) => row.kind === kind);
+        const components = rows.map((row) => {
+          const component = componentResponse(row);
+          if (view === "summary") return { ...component, source: null, draft: null };
+          if (view === "published") return { ...component, draft: null };
+          return component;
+        });
+        return respond({ components, nextCursor: null });
       }
       if (name && !action && request.method === "GET") {
         const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown> | null;
