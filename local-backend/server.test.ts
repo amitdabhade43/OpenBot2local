@@ -135,6 +135,21 @@ describe("OpenBot local backend", () => {
     });
   });
 
+  it("registers newly created Bots as local runtime agents", async () => {
+    const db = openLocalDatabase(":memory:");
+    databases.push(db);
+    const runtime = createLocalCopilotRuntime({ modelBaseUrl: "http://127.0.0.1:52072/v1", modelName: "test-model", apiKey: "local-only" }, db);
+    const handler = createLocalApi(db, { modelBaseUrl: "http://127.0.0.1:52072/v1", modelName: "test-model", apiKey: "local-only", requestTimeoutMs: 5000 }, fetch, runtime);
+    const created = await handler(new Request("http://localhost/api/v2/organizations/default/bots", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Local Researcher", title: "Research", roleDescription: "Research documents", visibility: "private" }),
+    }));
+    expect(created.status).toBe(201);
+    const body = await created.json() as { bot: { id: string } };
+    const infoResponse = await runtime(new Request("http://localhost/api/copilotkit/info"));
+    const info = await infoResponse.json() as { agents: Record<string, unknown> };
+    expect(info.agents).toHaveProperty(body.bot.id);
+  });
   it("creates, lists and reads conversations through the existing v2 API", async () => {
     const { handler, db } = setup();
     const created = await handler(new Request("http://localhost/api/v2/organizations/default/conversations", {
