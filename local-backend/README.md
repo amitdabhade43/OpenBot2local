@@ -5,7 +5,8 @@ This is the first source-available backend component for the fully local edition
 ## Current scope
 
 - Local SQLite database for threads, messages, runs, explicitly saved memories and user-created Bots.
-- Initial compatibility endpoints for the existing app's personal-edition bootstrap: deployment capabilities, the local owner profile, and Bot list/create under the existing `/api/v2/organizations/default/...` routes.
+- Compatibility endpoints for the existing app's personal-edition bootstrap, local owner profile, Bot list/detail/create, conversation create/list/read, and conversation-thread create/check under the existing `/api/v2/organizations/default/...` routes.
+- SQLite-backed conversation rows are linked to local runtime thread IDs; runtime transcript persistence updates the conversation preview and last-message metadata.
 - OpenAI-compatible streaming chat completions against a local model endpoint.
 - The official CopilotKit v2 multi-route runtime at `/api/copilotkit`, using the installed `@copilotkit/runtime` SDK and AG-UI protocol.
 - Existing app conversation thread creation, validation and transcript reads can use the local SQLite API when local runtime mode is enabled.
@@ -14,7 +15,7 @@ This is the first source-available backend component for the fully local edition
 - Relevant saved memories are added to the model's system context.
 - Binds to loopback by default; no remote listener or cloud dependency.
 
-A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app's CopilotKit provider can also be pointed at the official local runtime (instructions below), so the AG-UI run transport no longer needs CopilotKit Intelligence. The first API-compatibility slice now answers deployment/profile bootstrap and Bot list/create calls on the same REST paths the frontend already uses. This does **not** replace the rest of OpenBot's API server: authentication, Bot management, conversation REST persistence, computer/browser services, MCP grants, approvals, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
+A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app's CopilotKit provider can also be pointed at the official local runtime (instructions below), so the AG-UI run transport no longer needs CopilotKit Intelligence. The API-compatibility slice now answers deployment/profile bootstrap, Bot discovery/detail/create, conversation create/list/read and thread create/check calls on the same REST paths the frontend already uses. This does **not** replace the rest of OpenBot's API server: authentication, Bot management, conversation REST persistence, computer/browser services, MCP grants, approvals, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
 
 ## Requirements
 
@@ -38,7 +39,7 @@ LOCAL_LLM_TIMEOUT_MS=120000
 
 Use the exact model ID returned by `GET http://127.0.0.1:52072/v1/models`; Foundry Local's installed model ID may differ from the friendly model name. For Ollama, use `http://127.0.0.1:11434/v1` and the exact model name shown by `ollama list`. If using your LAN LiteLLM gateway, set `LOCAL_LLM_BASE_URL` to its `/v1` URL and `LOCAL_LLM_MODEL` to the configured alias. The API key can be a placeholder if the local server does not validate it.
 
-## Connect the existing app's CopilotKit provider\n\nThe existing app can target the local CopilotKit runtime without changing its default hosted/deployment route:\n\n1. Copy `app/.env.local.example` to `app/.env.local`.\n2. Keep `VITE_OPENBOT_LOCAL_BACKEND_URL=http://127.0.0.1:3210/api/copilotkit`.\n3. Start the local backend as described below.\n4. Start the app from the repository root with `bun run dev` and open `http://localhost:3010`.\n\nThe local backend allows credentialed browser requests from the default Vite origin on port 3010. If you change `APP_PORT`, update the explicit origin allow-list in `local-backend/server.ts` before using a different origin. The local runtime is multi-route: it exposes `/api/copilotkit/info` and the agent run/connect/stop routes expected by the installed v2 provider. It uses `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`, and explicitly selects Chat Completions for local OpenAI-compatible servers.\n\nThis switches the CopilotKit runtime and the Bot conversation thread/history calls to local SQLite. The authenticated OpenBot app still calls the existing OpenBot REST APIs for sign-in, organizations, Bot records, agent discovery, deployment capabilities and many other screens. Those API domains are not replaced by this runtime, so the full application is not yet a standalone local deployment. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.\n\n## Start on Windows
+## Connect the existing app's CopilotKit provider\n\nThe existing app can target the local CopilotKit runtime without changing its default hosted/deployment route:\n\n1. Copy `app/.env.local.example` to `app/.env.local`.\n2. Keep `VITE_OPENBOT_LOCAL_BACKEND_URL=http://127.0.0.1:3210/api/copilotkit`.\n3. Start the local backend as described below.\n4. Start the app from the repository root with `bun run dev` and open `http://localhost:3010`.\n\nThe local backend allows credentialed browser requests from the default Vite origin on port 3010. If you change `APP_PORT`, update the explicit origin allow-list in `local-backend/server.ts` before using a different origin. The local runtime is multi-route: it exposes `/api/copilotkit/info` and the agent run/connect/stop routes expected by the installed v2 provider. It uses `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`, and explicitly selects Chat Completions for local OpenAI-compatible servers.\n\nThis switches the CopilotKit runtime and the Bot conversation thread/history calls to local SQLite. The local personal-edition profile and deployment bootstrap now allow the existing app's auth guard to treat this as a single-user install without a hosted identity provider. The home screen's Bot discovery and conversation roster, plus creating a one-Bot conversation, now use local REST APIs. This is still a partial API implementation: Bot update/delete, skills, approvals, attachments, browser/computer services, websocket events, artifacts, memory UI and many other API domains remain unavailable. Multi-Bot group conversations are explicitly refused, not silently treated as single-Bot runs. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.\n\n## Start on Windows
 
 From PowerShell at the repository root:
 
@@ -81,7 +82,12 @@ POST it to `/api/local/v1/threads/{threadId}/runs`. The server emits `RUN_STARTE
 | GET | `/api/v2/organizations/default/deployment` | Personal-edition feature and sign-in capabilities |
 | GET | `/api/v2/organizations/default/people/me` | Local owner profile |
 | GET | `/api/v2/organizations/default/bots` | List local Bots |
+| GET | `/api/v2/organizations/default/bots/{id}` | Read a local Bot |
 | POST | `/api/v2/organizations/default/bots` | Create a local Bot |
+| GET/POST | `/api/v2/organizations/default/conversations` | List or create one-Bot conversations |
+| GET | `/api/v2/organizations/default/conversations/{id}` | Read a local conversation |
+| POST | `/api/v2/organizations/default/conversation-threads` | Create a direct-chat thread |
+| GET | `/api/v2/organizations/default/conversation-threads/{id}` | Check a local thread |
 | POST | `/api/local/v1/threads` | Create a conversation |
 | GET | `/api/local/v1/threads` | List conversations |
 | GET | `/api/local/v1/threads/{id}/messages` | Read persisted messages |
@@ -96,12 +102,13 @@ Run the focused tests with:
 bun run local:backend:test
 ```
 
-The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery and route delegation, runtime transcript persistence, and full/incremental/older-page transcript reads. The runtime discovery test does not call the model; a real agent run still requires the configured model endpoint.
+The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery, dynamic local Bot registration, route delegation, personal-edition profile/Bot APIs, conversation create/list/read, thread create/check, runtime transcript persistence and full/incremental/older-page transcript reads. The runtime discovery test does not call the model; a real agent run still requires the configured model endpoint.
 
 ## Security and current limitations
 
 - Single-user local mode only. The personal-edition profile is a local owner identity, not a sign-in system; there is no multi-user boundary yet.
-- The v2 compatibility surface is intentionally partial: Bot create/list and profile/deployment bootstrap are implemented, but Bot update/delete, skills, agent configuration, and the remaining app API domains are not yet implemented.
+- The v2 compatibility surface is intentionally partial: profile/deployment bootstrap, Bot list/detail/create, single-Bot conversation create/list/read, and thread create/check are implemented. Bot update/delete, skills, approvals, attachments, browser/computer services, websocket events, artifacts and the remaining app API domains are not yet implemented.
+- A Bot can be created and registered with the runtime dynamically, but Bot configuration is currently limited to its name, title, role description, visibility and optional instructions. The local runtime currently provides model chat, not the full server-side tool execution stack.
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
 - The current memory API stores only facts explicitly submitted to it; automatic memory extraction, review/forget UI, vector embeddings and per-user isolation are not implemented yet.
 - Tool calling and computer/MCP execution are not implemented in this first slice. The assistant is instructed not to claim it executed tools.
