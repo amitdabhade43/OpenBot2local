@@ -71,11 +71,19 @@ function announceServerPort(port: number): Plugin {
  * app rather than the dev server gets no `/api` proxy unless it is repeated here. A desktop install
  * serves the build, and without this every call it makes returns the app's own HTML.
  */
-const appPort = listenPort(process.env.APP_PORT, 3010);
+const rootEnvironment = loadEnv("", path.resolve(import.meta.dirname, ".."), "");
+const appEnvironment = loadEnv("", import.meta.dirname, "");
+const appPort = listenPort(
+  process.env.APP_PORT ?? appEnvironment.APP_PORT ?? rootEnvironment.APP_PORT,
+  3010,
+);
 if (!appPort.ok) {
   throw new Error(appPort.reason.replace(/^PORT /, "APP_PORT "));
 }
-const apiPort = listenPort(process.env.SERVER_PORT, 3001);
+const apiPort = listenPort(
+  process.env.SERVER_PORT ?? appEnvironment.SERVER_PORT ?? rootEnvironment.SERVER_PORT,
+  3001,
+);
 if (!apiPort.ok) {
   throw new Error(apiPort.reason.replace(/^PORT /, "SERVER_PORT "));
 }
@@ -531,7 +539,7 @@ export const buildPages = {
 
 export default defineConfig({
   plugins: [
-    thisMachineOnly(loadEnv("", path.resolve(import.meta.dirname, ".."), "")),
+    thisMachineOnly(rootEnvironment),
     clientClosesIdleConnections(),
     announceServerPort(apiPort.port),
     tanstackRouter({
