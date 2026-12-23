@@ -51,5 +51,7 @@ jobs:
         run: bun test local-backend/server.test.ts
       - name: Typecheck local backend
         run: bunx tsc --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --skipLibCheck --types bun local-backend/server.ts local-backend/copilotkit-runtime.ts
+      - name: Typecheck real local smoke test
+        run: bunx tsc --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --skipLibCheck local-backend/smoke-test.ts
       - name: Typecheck existing app integration
         run: bun run --filter app typecheck
