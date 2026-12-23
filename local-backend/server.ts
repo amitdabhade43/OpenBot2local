@@ -272,12 +272,6 @@ function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-function event(type: string, fields: Record<string, unknown> = {}) {
-  return `data: ${JSON.stringify({ type, ...fields })}
-
-`;
-}
-
 function extractText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
