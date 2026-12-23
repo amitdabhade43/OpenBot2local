@@ -1,4 +1,6 @@
 import type { Message } from "@ag-ui/core";
+
+const LOCAL_RUNTIME_URL = import.meta.env.VITE_OPENBOT_LOCAL_BACKEND_URL;
 import { MessageSchema } from "@ag-ui/core/schemas";
 import {
   readableStoredTurns,
@@ -216,10 +218,19 @@ function threadMessagesUrl(
   agentId: string,
   query: ReadQuery,
 ): string {
-  const params = new URLSearchParams({ agentId });
+  const params = new URLSearchParams();
   if (query.anchor) params.set("after", query.anchor.messageId);
   else if (query.before !== undefined) params.set("before", query.before);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (LOCAL_RUNTIME_URL) {
+    const localUrl = new URL(
+      `/api/local/v1/threads/${encodeURIComponent(threadId)}/messages`,
+      new URL(LOCAL_RUNTIME_URL).origin,
+    );
+    localUrl.search = params.toString();
+    return localUrl.href;
+  }
+  params.set("agentId", agentId);
   // window from the caller: every read through here is one of the readers below, each guarded.
   return `/api/copilotkit/threads/${encodeURIComponent(threadId)}/messages?${params}`;
 }
