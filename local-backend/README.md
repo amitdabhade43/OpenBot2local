@@ -1,4 +1,4 @@
-# OpenBot local backend (first vertical slice)
+# OpenBot local backend (local chat and CopilotKit runtime)
 
 This is the first source-available backend component for the fully local edition. It runs as a separate process and does **not** call CopilotKit Intelligence, CopilotKit entitlement endpoints, or hosted model APIs.
 
@@ -6,11 +6,12 @@ This is the first source-available backend component for the fully local edition
 
 - Local SQLite database for threads, messages, runs and explicitly saved memories.
 - OpenAI-compatible streaming chat completions against a local model endpoint.
-- AG-UI-style run and text-message events over Server-Sent Events (SSE).
+- The official CopilotKit v2 multi-route runtime at `/api/copilotkit`, using the installed `@copilotkit/runtime` SDK and AG-UI protocol.
+- A separate compatibility chat API that streams OpenAI-compatible completions over SSE.
 - Relevant saved memories are added to the model's system context.
 - Binds to loopback by default; no remote listener or cloud dependency.
 
-A small standalone local chat page is served at `http://127.0.0.1:3210/`. This proves the local persistence, memory and streaming path end to end without the existing application server. It is not yet the full OpenBot UI or a replacement for the complete OpenBot API server. Bot management, computer, MCP, approvals, artifacts, multi-user/team features and integration with the existing app remain subsequent migration tasks.
+A small standalone local chat page is served at `http://127.0.0.1:3210/`. The existing app's CopilotKit provider can also be pointed at the official local runtime (instructions below), so the app's agent discovery and AG-UI run transport no longer need CopilotKit Intelligence. This does **not** replace the rest of OpenBot's API server: authentication, Bot management, conversation REST persistence, computer/browser services, MCP grants, approvals, artifacts, realtime services and other API domains still need migration before the complete application can run locally.
 
 ## Requirements
 
@@ -34,7 +35,7 @@ LOCAL_LLM_TIMEOUT_MS=120000
 
 Use the exact model ID returned by `GET http://127.0.0.1:52072/v1/models`; Foundry Local's installed model ID may differ from the friendly model name. For Ollama, use `http://127.0.0.1:11434/v1` and the exact model name shown by `ollama list`. If using your LAN LiteLLM gateway, set `LOCAL_LLM_BASE_URL` to its `/v1` URL and `LOCAL_LLM_MODEL` to the configured alias. The API key can be a placeholder if the local server does not validate it.
 
-## Start on Windows
+## Connect the existing app's CopilotKit provider\n\nThe existing app can target the local CopilotKit runtime without changing its default hosted/deployment route:\n\n1. Copy `app/.env.local.example` to `app/.env.local`.\n2. Keep `VITE_OPENBOT_LOCAL_BACKEND_URL=http://127.0.0.1:3210/api/copilotkit`.\n3. Start the local backend as described below.\n4. Start the app from the repository root with `bun run dev` and open `http://localhost:3010`.\n\nThe local backend allows credentialed browser requests from the default Vite origin on port 3010. If you change `APP_PORT`, update the explicit origin allow-list in `local-backend/server.ts` before using a different origin. The local runtime is multi-route: it exposes `/api/copilotkit/info` and the agent run/connect/stop routes expected by the installed v2 provider. It uses `LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL`, and explicitly selects Chat Completions for local OpenAI-compatible servers.\n\nThis only switches the CopilotKit runtime connection. The authenticated OpenBot app still calls the existing OpenBot REST APIs for sign-in, organizations, Bot records, thread creation and other screens. Those API domains are not replaced by this runtime, so the full application is not yet a standalone local deployment. Do not remove the existing API server or hosted deployment path based on this runtime integration alone.\n\n## Start on Windows
 
 From PowerShell at the repository root:
 
@@ -88,7 +89,7 @@ Run the focused tests with:
 bun run local:backend:test
 ```
 
-The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming and duplicate run protection.
+The tests cover the local page, health, thread and memory persistence, memory context injection, SSE streaming, duplicate run protection, CopilotKit v2 `/info` discovery and route delegation. The runtime discovery test does not call the model; a real agent run still requires the configured model endpoint.
 
 ## Security and current limitations
 
@@ -96,5 +97,5 @@ The tests cover the local page, health, thread and memory persistence, memory co
 - Bind only to loopback. Do not set `LOCAL_BACKEND_HOST=0.0.0.0` on an untrusted network.
 - The current memory API stores only facts explicitly submitted to it; automatic memory extraction, review/forget UI, vector embeddings and per-user isolation are not implemented yet.
 - Tool calling and computer/MCP execution are not implemented in this first slice. The assistant is instructed not to claim it executed tools.
-- The frontend has not yet been switched to these endpoints.
-- No PowerShell/Bun/model integration test was possible in the editing environment. Run the tests on the target Windows machine before relying on this service.
+- The existing CopilotKit provider now has an opt-in runtime URL override, but the other OpenBot API domains and authenticated app startup are not replaced.
+- Bun tests, frontend typecheck/build, PowerShell startup and real Foundry Local inference have not been executed in the editing environment. Run the tests on the target Windows machine before relying on this service.
