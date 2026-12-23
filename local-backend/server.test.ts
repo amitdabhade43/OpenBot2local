@@ -640,7 +640,7 @@ describe("OpenBot local backend", () => {
 
   it("persists run events and replays them to a reconnecting SSE client", async () => {
     const fetcher: typeof fetch = async () => new Response(
-      'data: {"choices":[{"delta":{"content":"Durable answer"}}]}\\n\\ndata: [DONE]\\n\\n',
+      'data: {"choices":[{"delta":{"content":"Durable answer"}}]}\n\ndata: [DONE]\n\n',
       { headers: { "Content-Type": "text/event-stream" } },
     );
     const { handler, db } = setup(fetcher);
