@@ -85,11 +85,14 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       name TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
       description TEXT NOT NULL, source_json TEXT, draft_json TEXT,
       published INTEGER NOT NULL DEFAULT 1, allowed_bot_ids TEXT NOT NULL DEFAULT '[]',
-      withheld_bot_ids TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      withheld_bot_ids TEXT NOT NULL DEFAULT '[]', published_at TEXT, revision INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
   `);
   const componentColumns = db.query("PRAGMA table_info(local_components)").all() as { name: string }[];
   if (!componentColumns.some((column) => column.name === "withheld_bot_ids")) db.exec("ALTER TABLE local_components ADD COLUMN withheld_bot_ids TEXT NOT NULL DEFAULT '[]'");
+  if (!componentColumns.some((column) => column.name === "published_at")) db.exec("ALTER TABLE local_components ADD COLUMN published_at TEXT");
+  if (!componentColumns.some((column) => column.name === "revision")) db.exec("ALTER TABLE local_components ADD COLUMN revision INTEGER NOT NULL DEFAULT 1");
   const messageColumns = db.query("PRAGMA table_info(messages)").all() as { name: string }[];
   if (!messageColumns.some((column) => column.name === "bot_id")) db.exec("ALTER TABLE messages ADD COLUMN bot_id TEXT");
   const conversationColumns = db.query("PRAGMA table_info(local_conversations)").all() as { name: string }[];
@@ -163,6 +166,21 @@ function localConversationSummary(row: LocalConversationRow, active = true) {
 }
 function getLocalConversation(db: Database, id: string): LocalConversationRow | null {
   return (db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,last_read_at AS lastReadAt,last_read_message_id AS lastReadMessageId,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations WHERE id=?").get(id) as LocalConversationRow | null) ?? null;
+}
+
+function componentResponse(row: Record<string, unknown>) {
+  const draft = typeof row.draft_json === "string" ? JSON.parse(row.draft_json) as Record<string, unknown> : null;
+  const sourceDraft = draft?.source && typeof draft.source === "object" ? draft.source as Record<string, unknown> : null;
+  const publishedSource = typeof row.source_json === "string" ? JSON.parse(row.source_json) as Record<string, unknown> : null;
+  const source = publishedSource ? { html: publishedSource.html ?? "", css: publishedSource.css ?? "", jsFunctions: publishedSource.jsFunctions ?? "", argumentSchema: publishedSource.argumentSchema ?? {}, revision: Number(row.revision ?? 1) } : null;
+  return {
+    name: row.name, title: row.title, kind: row.kind, published: Number(row.published) === 1,
+    publishedAt: row.published_at ?? null, description: row.description ?? null, source,
+    draft: draft ? { title: draft.title ?? row.title, description: draft.description ?? row.description ?? "", source: sourceDraft } : null,
+    hasUnpublishedChanges: !!draft && (draft.title !== row.title || draft.description !== row.description || JSON.stringify(draft.source ?? null) !== JSON.stringify(publishedSource ?? null)),
+    withheldFrom: typeof row.withheld_bot_ids === "string" ? JSON.parse(row.withheld_bot_ids) : [],
+    functions: [], updatedBy: null, updatedAt: row.updated_at,
+  };
 }
 
 function json(data: unknown, status = 200) {
@@ -319,6 +337,7 @@ export function createLocalApi(
         runStop: true,
         learning: false,
         sharedConversations: true,
+        partialComponentDraftChanges: true,
         attachmentLimits: { imageBytes: 10_485_760, documentBytes: 10_485_760, fileBytes: 10_485_760 },
       });
     }
@@ -620,25 +639,25 @@ export function createLocalApi(
           const value = item as Record<string, unknown>;
           if (typeof value.name !== "string" || !/^[a-z][A-Za-z0-9]{1,79}$/.test(value.name) ||
               typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
-              !["chart", "card"].includes(String(value.kind)) || typeof value.description !== "string" || !value.description.trim() || value.description.length > 4000)
+              !["chart", "card", "decision", "playground"].includes(String(value.kind)) || typeof value.description !== "string" || !value.description.trim() || value.description.length > 4000)
             return respond({ error: "Each component requires a valid name, title, chart/card kind and description.", code: "INVALID_COMPONENT" }, 400);
           const existing = db.query("SELECT name FROM local_components WHERE name=?").get(value.name);
           if (existing) continue;
           const now = new Date().toISOString();
-          db.query("INSERT INTO local_components(name,title,kind,description,published,allowed_bot_ids,created_at,updated_at) VALUES(?,?,?,?,1,'[]',?,?)")
-            .run(value.name, value.title.trim(), value.kind, value.description.trim(), now, now);
+          db.query("INSERT INTO local_components(name,title,kind,description,published,allowed_bot_ids,published_at,draft_json,created_at,updated_at) VALUES(?,?,?,?,1,'[]',?,?,?,?)")
+            .run(value.name, value.title.trim(), value.kind, value.description.trim(), now, JSON.stringify({ title: value.title.trim(), description: value.description.trim(), source: null }), now, now);
           added.push(value.name);
         }
         return respond({ added });
       }
       if (!name && request.method === "GET") {
-        const rows = db.query("SELECT name,title,kind,description,published,allowed_bot_ids AS allowedBotIds,draft_json AS draft FROM local_components ORDER BY kind,title,name").all() as Record<string, unknown>[];
-        return respond({ components: rows.map((row) => ({ ...row, allowedBotIds: JSON.parse(String(row.allowedBotIds)), draft: row.draft ? JSON.parse(String(row.draft)) : null })), nextCursor: null });
+        const rows = db.query("SELECT * FROM local_components ORDER BY kind,title,name").all() as Record<string, unknown>[];
+        return respond({ components: rows.map(componentResponse), nextCursor: null });
       }
       if (name && !action && request.method === "GET") {
-        const row = db.query("SELECT name,title,kind,description,published,allowed_bot_ids AS allowedBotIds,draft_json AS draft,source_json AS source FROM local_components WHERE name=?").get(name) as Record<string, unknown> | null;
+        const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown> | null;
         if (!row) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
-        return respond({ component: { ...row, allowedBotIds: JSON.parse(String(row.allowedBotIds)), draft: row.draft ? JSON.parse(String(row.draft)) : null, source: row.source ? JSON.parse(String(row.source)) : null } });
+        return respond({ component: componentResponse(row) });
       }
       if (name && action === "draft" && ["PUT", "PATCH"].includes(request.method)) {
         const body = await request.json().catch(() => null) as Record<string, unknown> | null;
@@ -650,17 +669,26 @@ export function createLocalApi(
         const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
         if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
         const draft = { ...(current.draft ? JSON.parse(current.draft) : {}), ...body };
-        db.query("UPDATE local_components SET draft_json=?,published=0,updated_at=? WHERE name=?").run(JSON.stringify(draft), new Date().toISOString(), name);
-        return respond({ component: { name, title: draft.title ?? current.title, description: draft.description ?? current.description, draft, published: false } });
+        db.query("UPDATE local_components SET draft_json=?,updated_at=? WHERE name=?").run(JSON.stringify(draft), new Date().toISOString(), name);
+        const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown>;
+        return respond({ component: componentResponse(row) });
+      }
+      if (name && action === "unpublish" && request.method === "POST") {
+        const current = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown> | null;
+        if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        db.query("UPDATE local_components SET published=0,updated_at=? WHERE name=?").run(new Date().toISOString(), name);
+        const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown>;
+        return respond({ component: componentResponse(row) });
       }
       if (name && action === "publish" && request.method === "POST") {
         const current = db.query("SELECT title,description,draft_json AS draft FROM local_components WHERE name=?").get(name) as { title: string; description: string; draft: string | null } | null;
         if (!current) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
         if (!current.draft) return respond({ error: "Save a draft before publishing.", code: "COMPONENT_DRAFT_REQUIRED" }, 409);
         const draft = JSON.parse(current.draft) as { title?: string; description?: string; source?: unknown };
-        db.query("UPDATE local_components SET title=?,description=?,source_json=?,draft_json=NULL,published=1,updated_at=? WHERE name=?")
-          .run(draft.title ?? current.title, draft.description ?? current.description, draft.source ? JSON.stringify(draft.source) : null, new Date().toISOString(), name);
-        return respond({ component: { name, title: draft.title ?? current.title, description: draft.description ?? current.description, published: true } });
+        db.query("UPDATE local_components SET title=?,description=?,source_json=?,draft_json=NULL,published=1,published_at=?,revision=revision+1,updated_at=? WHERE name=?")
+          .run(draft.title ?? current.title, draft.description ?? current.description, draft.source ? JSON.stringify(draft.source) : null, new Date().toISOString(), new Date().toISOString(), name);
+        const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown>;
+        return respond({ component: componentResponse(row) });
       }
     }
     const botComponents = path.match(/^\/api\/v2\/organizations\/([^/]+)\/bots\/([^/]+)\/components(?:\/([^/]+)(?:\/(check|call))?)?$/);
