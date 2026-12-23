@@ -236,7 +236,7 @@ export function createLocalApi(
     const corsOrigin = request.headers.get("origin") ?? "";
     const allowedOrigins = new Set(["http://localhost:3010", "http://127.0.0.1:3010"]);
     const requestedHeaders = request.headers.get("access-control-request-headers");
-    const cors = corsOrigin && allowedOrigins.has(corsOrigin) ? {
+    const cors: Record<string, string> = corsOrigin && allowedOrigins.has(corsOrigin) ? {
       "Access-Control-Allow-Origin": corsOrigin,
       "Access-Control-Allow-Credentials": "true",
       "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
