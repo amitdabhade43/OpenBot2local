@@ -218,7 +218,7 @@ export function createLocalApi(
         if (anchor < 0) {
           return respond({ messages: rows, after: { messageId: afterId, found: false } });
         }
-        const messages = rows.slice(anchor + 1, limit ? anchor + 1 + limit : undefined);
+        const messages = rows.slice(anchor + 1);
         return respond({ messages, after: { messageId: afterId, found: true } });
       }
 
