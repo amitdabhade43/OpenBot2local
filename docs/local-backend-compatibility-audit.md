@@ -48,6 +48,6 @@ A local runtime endpoint alone is not full OpenBot parity. The existing frontend
 - This is not full OpenBot parity. Bot update/delete, skills, approvals, attachments, computer/browser services, MCP execution, artifacts, websocket events, and many other REST APIs remain unimplemented. Multi-Bot group conversations are explicitly refused. The current local agent provides model chat, not the full server-side tool execution stack.
 - A passing CI run does not establish a successful Windows startup or real Foundry Local inference test. Those still need to be run on the target machine.
 
-## First implementation gate
+## Next implementation gate
 
-The official runtime adapter is now implemented against the repository's pinned `@copilotkit/runtime` 1.92.0 dependency, and the provider has an opt-in URL override. Next, replace the authenticated app bootstrap and the Bot/agent/deployment REST dependencies needed to open the existing conversation route without the published server. Keep the default deployment path unchanged. After that, migrate remaining API domains behind clear capability gates; do not imply Bot/computer/MCP/approval/artifact parity until each browser flow and authorization test exists.
+The first app bootstrap, Bot discovery, conversation roster/create/read and local thread-history paths are in place. The next gate is a real end-to-end browser run against the local backend: load the home screen, create a one-Bot conversation, stream a response from the local model, reload and recover its transcript. Then add Bot update/delete and the local tool registry with explicit approval boundaries. Keep group conversations and unsupported tool/computer features visibly unavailable until their API and authorization paths are implemented and tested.
