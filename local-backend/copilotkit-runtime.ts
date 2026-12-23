@@ -108,22 +108,41 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Datab
   process.env.OPENAI_API_KEY = config.apiKey || "local-only";
   process.env.COPILOTKIT_OPENAI_API = "chat";
 
-  const agent = new BuiltInAgent({
+  const agentFor = (bot?: {
+    name: string;
+    title?: string;
+    roleDescription?: string;
+    instructions?: string | null;
+  }) => new BuiltInAgent({
     model: `openai:${config.modelName}`,
     apiKey: config.apiKey || "local-only",
     prompt: [
-      "You are the assistant in a self-hosted OpenBot installation.",
-      "Use the information and tools actually provided to you; do not invent tool results.",
+      "You are an assistant in a self-hosted OpenBot installation.",
+      "Use only information and tools actually provided to you; do not invent tool results.",
       "Be clear about uncertainty and never claim an action succeeded unless its result confirms success.",
-    ].join("\n"),
+      ...(bot ? [
+        `Your Bot identity is ${bot.name}.`,
+        bot.title ? `Purpose: ${bot.title}` : "",
+        bot.roleDescription ? `Role description: ${bot.roleDescription}` : "",
+        bot.instructions ? `Bot-specific instructions:\n${bot.instructions}` : "",
+      ] : []),
+    ].filter(Boolean).join("\n\n"),
     maxSteps: 1,
   });
 
+  const agent = agentFor();
   const agents: Record<string, BuiltInAgent> = { default: agent };
   if (db) {
-    const localIds = db.query("SELECT id FROM local_bots").all() as { id: string }[];
-    agents["personal-assistant"] = agent;
-    for (const bot of localIds) agents[bot.id] = agent;
+    agents["personal-assistant"] = agentFor({
+      name: "Personal Assistant",
+      title: "Your everyday assistant",
+      roleDescription: "A helpful local assistant for everyday work.",
+      instructions: "Be helpful, practical, and honest. Use only capabilities actually available in this local installation.",
+    });
+    const localBots = db.query(
+      "SELECT id,name,title,role_description AS roleDescription,instructions FROM local_bots",
+    ).all() as { id: string; name: string; title: string; roleDescription: string; instructions: string | null }[];
+    for (const bot of localBots) agents[bot.id] = agentFor(bot);
   }
 
   const runtime = new CopilotRuntime({
@@ -141,7 +160,11 @@ export function createLocalCopilotRuntime(config: LocalRuntimeConfig, db?: Datab
     cors: true,
   }) as LocalCopilotRuntimeHandler;
   handler.registerAgent = (agentId: string) => {
-    if (agentId && /^[A-Za-z0-9_-]{1,200}$/.test(agentId)) agents[agentId] = agent;
+    if (!db || !agentId || !/^[A-Za-z0-9_-]{1,200}$/.test(agentId)) return;
+    const bot = db.query(
+      "SELECT name,title,role_description AS roleDescription,instructions FROM local_bots WHERE id=?",
+    ).get(agentId) as { name: string; title: string; roleDescription: string; instructions: string | null } | null;
+    if (bot) agents[agentId] = agentFor(bot);
   };
   return handler;
 }
