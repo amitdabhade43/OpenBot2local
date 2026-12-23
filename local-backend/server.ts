@@ -626,7 +626,7 @@ export function createLocalApi(
       return respond({ messages: rows });
     }
 
-    const componentsPath = path.match(/^\/api\/v2\/organizations\/([^/]+)\/components(?:\/([^/]+)(?:\/(draft|publish))?)?$/);
+    const componentsPath = path.match(/^\/api\/v2\/organizations\/([^/]+)\/components(?:\/([^/]+)(?:\/(draft|publish|unpublish|functions))?)?$/);
     if (componentsPath && decodeURIComponent(componentsPath[1]) === "default") {
       const name = componentsPath[2] ? decodeURIComponent(componentsPath[2]) : null;
       const action = componentsPath[3] ?? null;
@@ -658,6 +658,18 @@ export function createLocalApi(
         const row = db.query("SELECT * FROM local_components WHERE name=?").get(name) as Record<string, unknown> | null;
         if (!row) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
         return respond({ component: componentResponse(row) });
+      }
+      if (name && action === "functions" && request.method === "GET") {
+        const component = db.query("SELECT name FROM local_components WHERE name=?").get(name);
+        if (!component) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        return respond({ functions: [], nextCursor: null });
+      }
+      if (name && !action && request.method === "DELETE") {
+        const component = db.query("SELECT kind FROM local_components WHERE name=?").get(name) as { kind: string } | null;
+        if (!component) return respond({ error: "Component not found.", code: "COMPONENT_NOT_FOUND" }, 404);
+        if (component.kind !== "playground") return respond({ error: "Components shipped with OpenBot cannot be deleted.", code: "COMPONENT_CONFLICT" }, 409);
+        db.query("DELETE FROM local_components WHERE name=?").run(name);
+        return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", ...cors } });
       }
       if (name && action === "draft" && ["PUT", "PATCH"].includes(request.method)) {
         const body = await request.json().catch(() => null) as Record<string, unknown> | null;
