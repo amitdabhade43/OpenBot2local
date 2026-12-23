@@ -605,7 +605,7 @@ export function createLocalApi(
       return respond({ messages: rows });
     }
 
-    const componentsPath = path.match(/^\\/api\\/v2\\/organizations\\/([^/]+)\\/components(?:\\/([^/]+)(?:\\/(draft|publish))?)?$/);
+    const componentsPath = path.match(/^\/api\/v2\/organizations\/([^/]+)\/components(?:\/([^/]+)(?:\/(draft|publish))?)?$/);
     if (componentsPath && decodeURIComponent(componentsPath[1]) === "default") {
       const name = componentsPath[2] ? decodeURIComponent(componentsPath[2]) : null;
       const action = componentsPath[3] ?? null;
