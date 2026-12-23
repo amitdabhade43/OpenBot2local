@@ -171,6 +171,12 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
   // interrupted, retaining their durable events and partial assistant messages.
   db.query("UPDATE runs SET status='interrupted',completed_at=?,error='Backend restarted while the run was active.' WHERE status='running'")
     .run(new Date().toISOString());
+  const interruptedRuns = db.query("SELECT id,error FROM runs WHERE status='interrupted' AND error='Backend restarted while the run was active.'").all() as {id:string;error:string}[];
+  for (const run of interruptedRuns) {
+    const existing = db.query("SELECT 1 AS found FROM run_events WHERE run_id=? AND event_type='RUN_ERROR' LIMIT 1").get(run.id);
+    if (!existing) db.query("INSERT INTO run_events(run_id,event_type,payload_json,created_at) VALUES(?,?,?,?)")
+      .run(run.id,"RUN_ERROR",JSON.stringify({type:"RUN_ERROR",runId:run.id,code:"RUN_INTERRUPTED",message:run.error}),new Date().toISOString());
+  }
   const botColumns = db.query("PRAGMA table_info(local_bots)").all() as { name: string }[];
   if (!botColumns.some((column) => column.name === "instructions")) {
     db.exec("ALTER TABLE local_bots ADD COLUMN instructions TEXT");
@@ -402,7 +408,7 @@ export function createLocalApi(
     const cors: Record<string, string> = corsOrigin && allowedOrigins.has(corsOrigin) ? {
       "Access-Control-Allow-Origin": corsOrigin,
       "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+      "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
       "Access-Control-Allow-Headers": requestedHeaders || "Content-Type, Authorization",
       "Access-Control-Max-Age": "600",
       "Vary": "Origin",
@@ -920,7 +926,10 @@ export function createLocalApi(
         const summary = body.summary ?? current?.summary ?? "";
         const instructions = body.instructions ?? current?.instructions;
         let tools = current ? JSON.parse(current.toolsJson) as string[] : [];
-        if (request.method === "PUT") tools = Array.isArray(body.tools) ? body.tools as string[] : [];
+        if (request.method === "PUT") {
+          if (!Array.isArray(body.tools)) return respond({ error:"A tools array is required when saving a skill.",code:"INVALID_SKILL" },400);
+          tools = body.tools as string[];
+        }
         else {
           const add = Array.isArray(body.addTools) ? body.addTools : [];
           const remove = new Set(Array.isArray(body.removeTools) ? body.removeTools : []);
@@ -947,8 +956,9 @@ export function createLocalApi(
       if (request.method === "GET") {
         const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
         const view = url.searchParams.get("view") ?? "all";
-        const rows = db.query("SELECT * FROM local_artifacts WHERE (?='' OR lower(title) LIKE ?) AND (?!='pinned' OR pinned=1) ORDER BY updated_at DESC LIMIT 200")
-          .all(search, "%" + search + "%", view) as LocalArtifactRow[];
+        if (!["all","mine","shared","pinned"].includes(view)) return respond({error:"Invalid artifact view."},400);
+        const rows = db.query("SELECT * FROM local_artifacts WHERE (?='' OR lower(title) LIKE ?) AND (?!='pinned' OR pinned=1) AND (?!='shared') ORDER BY updated_at DESC LIMIT 200")
+          .all(search, "%" + search + "%", view, view) as LocalArtifactRow[];
         return respond({ artifacts:rows.map(artifactSummary),nextCursor:null });
       }
       if (request.method === "POST") {
@@ -978,7 +988,7 @@ export function createLocalApi(
       const row=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow|null;
       if (!row) return respond({error:"Artifact not found."},404);
       const contentRow=db.query("SELECT content_json AS contentJson FROM local_artifact_versions WHERE artifact_id=? AND number=?").get(id,row.current_version) as {contentJson:string}|null;
-      if (request.method==="GET") return respond({artifactId:id,kind:row.kind,version:artifactVersion(db,id,row.current_version,row.current_version),content:contentRow?JSON.parse(contentRow.contentJson):{},contentUrl:null});
+      if (request.method==="GET") return new Response(JSON.stringify({artifactId:id,kind:row.kind,version:artifactVersion(db,id,row.current_version,row.current_version),content:contentRow?JSON.parse(contentRow.contentJson):{},contentUrl:null}),{headers:{"Content-Type":"application/json","Cache-Control":"no-store","ETag":'"'+row.current_version+'"',...cors}});
       if (request.method==="PUT") {
         const ifMatch=request.headers.get("if-match");
         if (!ifMatch || !/^"[1-9][0-9]{0,6}"$/.test(ifMatch)) return respond({error:"If-Match must contain the current version ETag.",code:"PRECONDITION_REQUIRED"},428);
