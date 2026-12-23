@@ -512,4 +512,20 @@ describe("OpenBot local backend", () => {
     expect(await unsupportedCall.json()).toMatchObject({ allowed: false, data: null });
   });
 
+  it("creates and publishes a new Playground component under its custom_ name", async () => {
+    const { handler, db } = setup();
+    const base = "http://localhost/api/v2/organizations/default/components";
+    const source = { html: "<section><h2 id='title'></h2></section>", css: "", jsFunctions: "document.getElementById('title').textContent = window.__args.title;", argumentSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] }, sampleArguments: { title: "Demo" } };
+    const draft = await handler(new Request(base + "/custom_demo/draft", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Demo card", description: "Show a demo title.", source }),
+    }));
+    expect(draft.status).toBe(200);
+    expect(await draft.json()).toMatchObject({ component: { name: "custom_demo", kind: "playground", published: false, draft: { title: "Demo card" } } });
+    const published = await handler(new Request(base + "/custom_demo/publish", { method: "POST" }));
+    expect(published.status).toBe(200);
+    expect(await published.json()).toMatchObject({ component: { name: "custom_demo", published: true, source: { html: source.html, revision: 2 } } });
+    expect(db.query("SELECT kind,published,revision FROM local_components WHERE name=?").get("custom_demo")).toEqual({ kind: "playground", published: 1, revision: 2 });
+  });
+
 });
