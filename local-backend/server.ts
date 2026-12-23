@@ -275,7 +275,7 @@ export function createLocalApi(
       return respond({
         edition: "personal",
         localEvaluation: true,
-        generativeUi: true,
+        generativeUi: false,
         selfHostBanner: false,
         transcription: false,
         voice: false,
