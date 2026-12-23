@@ -371,19 +371,20 @@ export function createLocalApi(
     if (botsMatch && (request.method === "GET" || request.method === "POST")) {
       if (decodeURIComponent(botsMatch[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
       if (request.method === "POST") {
-        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string } | null;
+        const body = await request.json().catch(() => null) as { name?: string; title?: string; roleDescription?: string; visibility?: string; instructions?: string } | null;
         const name = body?.name?.trim();
         const title = body?.title?.trim() ?? "";
         const roleDescription = body?.roleDescription?.trim() ?? "";
+        const instructions = body?.instructions?.trim() ?? "";
         const visibility = body?.visibility ?? "private";
-        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || !["private", "public"].includes(visibility)) {
+        if (!name || name.length > 100 || title.length > 200 || roleDescription.length > 20_000 || instructions.length > 20_000 || !["private", "public"].includes(visibility)) {
           return respond({ error: "A valid Bot name, title, role description and visibility are required.", code: "INVALID_BOT" }, 400);
         }
         const id = "agent_" + crypto.randomUUID();
         db.query("INSERT INTO local_bots(id,name,title,role_description,visibility,instructions,created_at) VALUES(?,?,?,?,?,?,?)")
-          .run(id, name, title, roleDescription, visibility, null, new Date().toISOString());
+          .run(id, name, title, roleDescription, visibility, instructions || null, new Date().toISOString());
         copilotRuntime?.registerAgent?.(id);
-        return respond({ bot: localBot({ id, name, title, roleDescription, visibility }) }, 201);
+        return respond({ bot: localBot({ id, name, title, roleDescription, visibility, instructions }) }, 201);
       }
       const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
       const hidden = url.searchParams.get("hidden") === "true";
@@ -415,7 +416,7 @@ export function createLocalApi(
       if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0) {
         return respond({ error: "A non-empty Bot update object is required.", code: "INVALID_BOT" }, 400);
       }
-      const allowed = new Set(["name", "title", "roleDescription", "visibility"]);
+      const allowed = new Set(["name", "title", "roleDescription", "visibility", "instructions"]);
       const unsupported = Object.keys(body).filter((key) => !allowed.has(key));
       if (unsupported.length) {
         return respond({ error: "This local backend does not yet support these Bot settings: " + unsupported.join(", "), code: "LOCAL_BOT_FIELD_NOT_SUPPORTED" }, 501);
@@ -436,6 +437,10 @@ export function createLocalApi(
       if ("visibility" in body) {
         if (body.visibility !== "private" && body.visibility !== "public") return respond({ error: "Bot visibility must be private or public.", code: "INVALID_BOT" }, 400);
         updates.push({ column: "visibility", value: body.visibility });
+      }
+      if ("instructions" in body) {
+        if (typeof body.instructions !== "string" || body.instructions.length > 20_000) return respond({ error: "Bot instructions must be text of at most 20000 characters.", code: "INVALID_BOT" }, 400);
+        updates.push({ column: "instructions", value: body.instructions.trim() });
       }
       const assignments = updates.map((item) => item.column + "=?").join(",");
       db.query("UPDATE local_bots SET " + assignments + " WHERE id=?").run(...updates.map((item) => item.value), botId);
