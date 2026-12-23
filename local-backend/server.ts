@@ -711,8 +711,8 @@ export function createLocalApi(
       const sharedContext = [
         "This is a local multi-Bot conversation. Bots take turns in the stored order.",
         "Answer helpfully and accurately. State uncertainty. Never claim an action was performed unless an actual tool result confirms it.",
-        memories.length ? "Relevant user-approved local memories:\\n" + memories.map((memory) => "- " + memory.content).join("\\n") : "",
-      ].filter(Boolean).join("\\n\\n");
+        memories.length ? "Relevant user-approved local memories:\n" + memories.map((memory) => "- " + memory.content).join("\n") : "",
+      ].filter(Boolean).join("\n\n");
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           const encoder = new TextEncoder();
@@ -734,10 +734,10 @@ export function createLocalApi(
                   `You are Bot "${bot.name}" in this conversation.`,
                   bot.title ? `Purpose: ${bot.title}` : "",
                   bot.roleDescription ? `Role: ${bot.roleDescription}` : "",
-                  bot.instructions ? `Bot-specific instructions:\\n${bot.instructions}` : "",
+                  bot.instructions ? `Bot-specific instructions:\n${bot.instructions}` : "",
                   index > 0 ? "Build on previous Bots' answers. Add distinct expertise; avoid repeating them." : "Provide the first response to the user's request.",
                   "Do not invent delegation, tool execution, or results.",
-                ].filter(Boolean).join("\\n\\n");
+                ].filter(Boolean).join("\n\n");
                 send(event("TEXT_MESSAGE_START", { messageId, role: "assistant", botId: bot.id, botName: bot.name, sequence: index }));
                 for await (const delta of modelDeltas([{ role: "system", content: system }, ...transcript], config, fetcher, abortController.signal)) {
                   answer += delta;
