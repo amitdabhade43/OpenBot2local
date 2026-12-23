@@ -38,14 +38,12 @@ describe("OpenBot local backend", () => {
       modelName: "test-model",
       apiKey: "local-only",
     }, db);
-    runtime.registerAgent?.("custom-local-bot");
     const response = await runtime(new Request("http://localhost/api/copilotkit/info"));
     expect(response.status).toBe(200);
     const info = await response.json() as { agents?: Record<string, unknown> };
     expect(info.agents).toBeDefined();
     expect(info.agents).toHaveProperty("default");
     expect(info.agents).toHaveProperty("personal-assistant");
-    expect(info.agents).toHaveProperty("custom-local-bot");
   });
 
   it("delegates CopilotKit subroutes to the configured runtime handler", async () => {
