@@ -655,6 +655,8 @@ describe("OpenBot local backend", () => {
     expect(liveText).toContain("RUN_STARTED");
     expect(liveText).toContain("Durable answer");
     expect(liveText).toContain("RUN_FINISHED");
+    const history = await handler(new Request("http://localhost/api/local/v1/threads/" + threadId + "/runs"));
+    expect(await history.json()).toMatchObject({ runs: [expect.objectContaining({ id: "durable-run-1", status: "completed" })] });
     const status = await handler(new Request("http://localhost/api/local/v1/runs/durable-run-1"));
     expect(await status.json()).toMatchObject({ run: { status: "completed", lastEventId: expect.any(Number) } });
     const replay = await handler(new Request("http://localhost/api/local/v1/runs/durable-run-1/events", { headers: { "Last-Event-ID": "1" } }));
@@ -762,6 +764,28 @@ describe("OpenBot local backend", () => {
     const files = await handler(new Request("http://localhost/api/v2/organizations/default/conversations/" + conversation.id + "/files"));
     expect(await files.json()).toMatchObject({ files: [expect.objectContaining({ id: attachment.id, name: "notes.txt" })], artifacts: [], links: [] });
     expect(db.query("SELECT size_bytes AS sizeBytes FROM local_attachments WHERE id=?").get(attachment.id)).toEqual({ sizeBytes: 22 });
+  });
+
+  it("continues a durable model run after the original SSE viewer disconnects", async () => {
+    const fetcher: typeof fetch = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return new Response('data: {"choices":[{"delta":{"content":"Still running"}}]}\\n\\ndata: [DONE]\\n\\n', { headers: { "Content-Type": "text/event-stream" } });
+    };
+    const { handler, db } = setup(fetcher);
+    const thread = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
+    const { id: threadId } = await thread.json() as { id: string };
+    const response = await handler(new Request("http://localhost/api/local/v1/threads/" + threadId + "/runs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runId: "disconnect-run-1", messages: [{ role: "user", content: "Keep running." }] }),
+    }));
+    await response.body?.cancel();
+    for (let attempt=0; attempt<30; attempt++) {
+      const status = db.query("SELECT status FROM runs WHERE id=?").get("disconnect-run-1") as {status:string};
+      if (status?.status === "completed") break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(db.query("SELECT status FROM runs WHERE id=?").get("disconnect-run-1")).toEqual({status:"completed"});
+    expect(db.query("SELECT COUNT(*) AS count FROM run_events WHERE run_id=? AND event_type='RUN_FINISHED'").get("disconnect-run-1")).toEqual({count:1});
   });
 
 });
