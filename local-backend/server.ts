@@ -74,11 +74,20 @@ export function openLocalDatabase(path = process.env.LOCAL_DB_PATH ?? "./.local-
       last_message_bot_id TEXT,
       last_message_at TEXT,
       pinned INTEGER NOT NULL DEFAULT 0,
+      last_read_at TEXT,
+      last_read_message_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS local_conversations_updated ON local_conversations(updated_at DESC);
   `);
+  const conversationColumns = db.query("PRAGMA table_info(local_conversations)").all() as { name: string }[];
+  if (!conversationColumns.some((column) => column.name === "last_read_at")) {
+    db.exec("ALTER TABLE local_conversations ADD COLUMN last_read_at TEXT");
+  }
+  if (!conversationColumns.some((column) => column.name === "last_read_message_id")) {
+    db.exec("ALTER TABLE local_conversations ADD COLUMN last_read_message_id TEXT");
+  }
   const botColumns = db.query("PRAGMA table_info(local_bots)").all() as { name: string }[];
   if (!botColumns.some((column) => column.name === "instructions")) {
     db.exec("ALTER TABLE local_bots ADD COLUMN instructions TEXT");
@@ -128,20 +137,21 @@ function localBots(db: Database): ReturnType<typeof localBot>[] {
 type LocalConversationRow = {
   id: string; threadId: string; botIds: string; name: string; summary: string | null;
   opening: string | null; lastMessage: string | null; lastMessageBotId: string | null;
-  lastMessageAt: string | null; pinned: number; createdAt: string; updatedAt: string;
+  lastMessageAt: string | null; pinned: number; lastReadAt: string | null; lastReadMessageId: string | null; createdAt: string; updatedAt: string;
 };
-function localConversation(row: LocalConversationRow) {
+function localConversation(row: LocalConversationRow, active = true) {
   return { id: row.id, name: row.name, botIds: JSON.parse(row.botIds) as string[],
-    threadId: row.threadId, active: true, lastMessageAt: row.lastMessageAt, work: [] };
+    threadId: row.threadId, active, lastMessageAt: row.lastMessageAt, work: [] };
 }
-function localConversationSummary(row: LocalConversationRow) {
-  return { ...localConversation(row), summary: row.summary, opening: row.opening,
+function localConversationSummary(row: LocalConversationRow, active = true) {
+  return { ...localConversation(row, active), summary: row.summary, opening: row.opening,
     lastMessage: row.lastMessage, lastMessageBotId: row.lastMessageBotId,
-    createdAt: row.createdAt, pinned: row.pinned === 1, lastReadAt: null,
+    createdAt: row.createdAt, pinned: row.pinned === 1, lastReadAt: row.lastReadAt,
+    lastReadMessageId: row.lastReadMessageId,
     canRename: true, task: false, work: [] };
 }
 function getLocalConversation(db: Database, id: string): LocalConversationRow | null {
-  return (db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations WHERE id=?").get(id) as LocalConversationRow | null) ?? null;
+  return (db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,last_read_at AS lastReadAt,last_read_message_id AS lastReadMessageId,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations WHERE id=?").get(id) as LocalConversationRow | null) ?? null;
 }
 
 function json(data: unknown, status = 200) {
@@ -358,10 +368,49 @@ export function createLocalApi(
     }
 
     const botDetail = path.match(/^\/api\/v2\/organizations\/([^/]+)\/bots\/([^/]+)$/);
-    if (botDetail && request.method === "GET") {
+    if (botDetail && ["GET", "PATCH", "DELETE"].includes(request.method)) {
       if (decodeURIComponent(botDetail[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
-      const bot = localBots(db).find((candidate) => candidate.id === decodeURIComponent(botDetail[2]));
-      return bot ? respond({ bot }) : respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
+      const botId = decodeURIComponent(botDetail[2]);
+      const bot = localBots(db).find((candidate) => candidate.id === botId);
+      if (!bot) return respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
+      if (request.method === "GET") return respond({ bot });
+      if (bot.systemOwned) return respond({ error: "Bots included with OpenBot cannot be changed or deleted.", code: "BOT_FORBIDDEN" }, 403);
+      if (request.method === "DELETE") {
+        db.query("DELETE FROM local_bots WHERE id=?").run(botId);
+        copilotRuntime?.unregisterAgent?.(botId);
+        return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", ...cors } });
+      }
+      const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0) {
+        return respond({ error: "A non-empty Bot update object is required.", code: "INVALID_BOT" }, 400);
+      }
+      const allowed = new Set(["name", "title", "roleDescription", "visibility"]);
+      const unsupported = Object.keys(body).filter((key) => !allowed.has(key));
+      if (unsupported.length) {
+        return respond({ error: "This local backend does not yet support these Bot settings: " + unsupported.join(", "), code: "LOCAL_BOT_FIELD_NOT_SUPPORTED" }, 501);
+      }
+      const updates: { column: string; value: string }[] = [];
+      if ("name" in body) {
+        if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 80) return respond({ error: "Bot name must be 1 to 80 characters.", code: "INVALID_BOT" }, 400);
+        updates.push({ column: "name", value: body.name.trim() });
+      }
+      if ("title" in body) {
+        if (typeof body.title !== "string" || body.title.trim().length > 120) return respond({ error: "Bot title must be at most 120 characters.", code: "INVALID_BOT" }, 400);
+        updates.push({ column: "title", value: body.title.trim() });
+      }
+      if ("roleDescription" in body) {
+        if (typeof body.roleDescription !== "string" || !body.roleDescription.trim() || body.roleDescription.trim().length > 5000) return respond({ error: "Bot role description must be 1 to 5000 characters.", code: "INVALID_BOT" }, 400);
+        updates.push({ column: "role_description", value: body.roleDescription.trim() });
+      }
+      if ("visibility" in body) {
+        if (body.visibility !== "private" && body.visibility !== "public") return respond({ error: "Bot visibility must be private or public.", code: "INVALID_BOT" }, 400);
+        updates.push({ column: "visibility", value: body.visibility });
+      }
+      const assignments = updates.map((item) => item.column + "=?").join(",");
+      db.query("UPDATE local_bots SET " + assignments + " WHERE id=?").run(...updates.map((item) => item.value), botId);
+      copilotRuntime?.registerAgent?.(botId);
+      const updated = localBots(db).find((candidate) => candidate.id === botId);
+      return updated ? respond({ bot: updated }) : respond({ error: "Bot not found", code: "BOT_NOT_FOUND" }, 404);
     }
 
     const organizationConversations = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations$/);
@@ -388,18 +437,75 @@ export function createLocalApi(
       const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
       const requestedLimit = Number(url.searchParams.get("limit") ?? 50);
       const limit = Number.isInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 200) : 50;
-      let rows = db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations ORDER BY pinned DESC,updated_at DESC,id DESC").all() as LocalConversationRow[];
+      let rows = db.query("SELECT id,thread_id AS threadId,bot_ids AS botIds,name,summary,opening,last_message AS lastMessage,last_message_bot_id AS lastMessageBotId,last_message_at AS lastMessageAt,pinned,last_read_at AS lastReadAt,last_read_message_id AS lastReadMessageId,created_at AS createdAt,updated_at AS updatedAt FROM local_conversations ORDER BY pinned DESC,updated_at DESC,id DESC").all() as LocalConversationRow[];
       if (botId) rows = rows.filter((row) => (JSON.parse(row.botIds) as string[]).includes(botId));
       if (query) rows = rows.filter((row) => [row.name,row.summary ?? "",row.opening ?? "",row.lastMessage ?? ""].join(" ").toLowerCase().includes(query));
-      return respond({ conversations: rows.slice(0, limit).map(localConversationSummary), nextCursor: null });
+      const availableBotIds = new Set(localBots(db).map((bot) => bot.id));
+      return respond({ conversations: rows.slice(0, limit).map((row) => localConversationSummary(row, (JSON.parse(row.botIds) as string[]).every((id) => availableBotIds.has(id)))), nextCursor: null });
     }
 
     const conversationDetail = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations\/([^/]+)$/);
-    if (conversationDetail && request.method === "GET") {
+    if (conversationDetail && ["GET", "PATCH", "DELETE"].includes(request.method)) {
       if (decodeURIComponent(conversationDetail[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
-      const row = getLocalConversation(db, decodeURIComponent(conversationDetail[2]));
+      const conversationId = decodeURIComponent(conversationDetail[2]);
+      const row = getLocalConversation(db, conversationId);
+      if (request.method === "DELETE") {
+        if (row && url.searchParams.get("discardFailedStart") === "true") {
+          const count = db.query("SELECT COUNT(*) AS count FROM messages WHERE thread_id=?").get(row.threadId) as { count: number };
+          if (count.count > 0) return respond({ error: "Only a conversation whose first message failed to send can be discarded.", code: "CONVERSATION_CONFLICT" }, 409);
+        }
+        if (row) db.query("DELETE FROM threads WHERE id=?").run(row.threadId);
+        return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", ...cors } });
+      }
       if (!row) return respond({ error: "Conversation not found", code: "CONVERSATION_NOT_FOUND" }, 404);
-      return respond({ conversation: localConversation(row) });
+      if (request.method === "GET") {
+        const availableBotIds = new Set(localBots(db).map((bot) => bot.id));
+        const active = (JSON.parse(row.botIds) as string[]).every((id) => availableBotIds.has(id));
+        return respond({ conversation: localConversation(row, active) });
+      }
+      const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length === 0) {
+        return respond({ error: "A non-empty conversation update object is required.", code: "INVALID_REQUEST" }, 400);
+      }
+      const keys = Object.keys(body);
+      if (keys.some((key) => !["title", "pinned", "botId"].includes(key))) {
+        return respond({ error: "The conversation update contains an unsupported field.", code: "INVALID_REQUEST" }, 400);
+      }
+      if ("botId" in body) {
+        return respond({ error: "Changing the Bot of an existing conversation is not enabled in this local deployment.", code: "CONVERSATION_CONFLICT" }, 409);
+      }
+      const changed: Record<string, unknown> = {};
+      const now = new Date().toISOString();
+      if ("title" in body) {
+        if (body.title !== null && typeof body.title !== "string") return respond({ error: "Conversation title must be text or null.", code: "INVALID_REQUEST" }, 400);
+        const title = typeof body.title === "string" ? body.title.trim() : "";
+        if ([...title].length > 80 || /[\r\n]/.test(title)) return respond({ error: "Conversation title must be one line and at most 80 characters.", code: "INVALID_REQUEST" }, 400);
+        const summary = title || null;
+        db.query("UPDATE local_conversations SET summary=?,updated_at=? WHERE id=?").run(summary, now, conversationId);
+        changed.summary = summary;
+      }
+      if ("pinned" in body) {
+        if (typeof body.pinned !== "boolean") return respond({ error: "pinned must be a boolean.", code: "INVALID_REQUEST" }, 400);
+        db.query("UPDATE local_conversations SET pinned=?,updated_at=? WHERE id=?").run(body.pinned ? 1 : 0, now, conversationId);
+        changed.pinned = body.pinned;
+      }
+      return respond(changed);
+    }
+
+    const markRead = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations\/([^/]+)\/mark-read$/);
+    if (markRead && request.method === "POST") {
+      if (decodeURIComponent(markRead[1]) !== "default") return respond({ error: "Organization not found", code: "ORGANIZATION_NOT_FOUND" }, 404);
+      const row = getLocalConversation(db, decodeURIComponent(markRead[2]));
+      if (!row) return respond({ error: "Conversation not found", code: "CONVERSATION_NOT_FOUND" }, 404);
+      const body = await request.json().catch(() => ({})) as { messageId?: unknown };
+      const messageId = typeof body.messageId === "string" && body.messageId.length <= 500 ? body.messageId : null;
+      if (body.messageId !== undefined && messageId === null) return respond({ error: "messageId must be a non-empty string of at most 500 characters.", code: "INVALID_REQUEST" }, 400);
+      if (messageId && !db.query("SELECT id FROM messages WHERE id=? AND thread_id=?").get(messageId, row.threadId)) {
+        return respond({ error: "Message not found in this conversation.", code: "MESSAGE_NOT_FOUND" }, 404);
+      }
+      db.query("UPDATE local_conversations SET last_read_at=?,last_read_message_id=?,updated_at=? WHERE id=?")
+        .run(new Date().toISOString(), messageId, new Date().toISOString(), row.id);
+      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store", ...cors } });
     }
 
     const threadCreate = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversation-threads$/);
