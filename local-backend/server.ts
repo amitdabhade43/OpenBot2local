@@ -644,7 +644,7 @@ export function createLocalApi(
           const value = item as Record<string, unknown>;
           if (typeof value.name !== "string" || !/^[a-z][A-Za-z0-9]{1,79}$/.test(value.name) ||
               typeof value.title !== "string" || !value.title.trim() || value.title.length > 120 ||
-              !["chart", "card", "decision", "playground"].includes(String(value.kind)) || typeof value.description !== "string" || !value.description.trim() || value.description.length > 4000)
+              typeof value.kind !== "string" || !["chart", "card", "decision", "playground"].includes(value.kind) || typeof value.description !== "string" || !value.description.trim() || value.description.length > 4000)
             return respond({ error: "Each component requires a valid name, title, chart/card kind and description.", code: "INVALID_COMPONENT" }, 400);
           const existing = db.query("SELECT name FROM local_components WHERE name=?").get(value.name);
           if (existing) continue;
