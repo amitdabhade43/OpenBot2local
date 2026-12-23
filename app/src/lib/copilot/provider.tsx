@@ -85,7 +85,9 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
   return (
     <CopilotKitProvider
       enableInspector={false}
-      runtimeUrl={apiUrl("/api/copilotkit")}
+      // Set in app/.env.local to route the existing CopilotKit UI to the
+      // self-hosted runtime. Unset keeps the normal deployment/API route unchanged.
+      runtimeUrl={import.meta.env.VITE_OPENBOT_LOCAL_BACKEND_URL || apiUrl("/api/copilotkit")}
       credentials="include"
       headers={headers}
       properties={properties}
