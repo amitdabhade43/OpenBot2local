@@ -820,6 +820,11 @@ export function useChannelEvents() {
   }, [sentKey, queryClient]);
 
   useEffect(() => {
+    // The local single-user backend does not yet expose the conversation-events WebSocket.
+    // Initial REST queries and the CopilotKit run stream still work; skip reconnect loops until
+    // the local realtime endpoint is implemented.
+    if (import.meta.env.VITE_OPENBOT_LOCAL_BACKEND_URL) return;
+
     let socket: WebSocket | undefined;
     let retryTimer: number | undefined;
     let readTimer: number | undefined;
