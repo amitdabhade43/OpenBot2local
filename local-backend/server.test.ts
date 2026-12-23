@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createLocalApi, openLocalDatabase } from "./server";
+import { createLocalCopilotRuntime } from "./copilotkit-runtime";
 
 const databases: ReturnType<typeof openLocalDatabase>[] = [];
 afterEach(() => {
@@ -27,6 +28,34 @@ describe("OpenBot local backend", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toContain("text/html");
     expect(await response.text()).toContain("Your local assistant");
+  });
+
+  it("exposes the official CopilotKit v2 runtime info route without Intelligence", async () => {
+    const runtime = createLocalCopilotRuntime({
+      modelBaseUrl: "http://127.0.0.1:52072/v1",
+      modelName: "test-model",
+      apiKey: "local-only",
+    });
+    const response = await runtime(new Request("http://localhost/api/copilotkit/info"));
+    expect(response.status).toBe(200);
+    const info = await response.json() as { agents?: Record<string, unknown> };
+    expect(info.agents).toBeDefined();
+    expect(info.agents).toHaveProperty("default");
+  });
+
+  it("delegates CopilotKit subroutes to the configured runtime handler", async () => {
+    let receivedPath = "";
+    const runtime = async (request: Request) => {
+      receivedPath = new URL(request.url).pathname;
+      return Response.json({ local: true });
+    };
+    const db = openLocalDatabase(":memory:");
+    databases.push(db);
+    const handler = createLocalApi(db, undefined, fetch, runtime);
+    const response = await handler(new Request("http://localhost/api/copilotkit/info"));
+    expect(response.status).toBe(200);
+    expect(receivedPath).toBe("/api/copilotkit/info");
+    expect(await response.json()).toEqual({ local: true });
   });
 
   it("reports health without contacting a cloud service", async () => {
