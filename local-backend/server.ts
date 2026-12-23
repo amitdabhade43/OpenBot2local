@@ -306,7 +306,7 @@ if (import.meta.main) {
     modelBaseUrl: DEFAULT_CONFIG.modelBaseUrl,
     modelName: DEFAULT_CONFIG.modelName,
     apiKey: DEFAULT_CONFIG.apiKey,
-  });
+  }, db);
   const handler = createLocalApi(db, DEFAULT_CONFIG, fetch, runtime);
   const port = Number(process.env.LOCAL_BACKEND_PORT ?? 3210);
   const host = process.env.LOCAL_BACKEND_HOST ?? "127.0.0.1";
