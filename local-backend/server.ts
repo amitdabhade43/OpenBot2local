@@ -901,6 +901,171 @@ export function createLocalApi(
     }
     if (componentsPath) return respond({ error: "Organization not found.", code: "ORGANIZATION_NOT_FOUND" }, 404);
 
+
+    // Personal-edition skills API. Skills store instructions only; they never grant tool access.
+    const skillsCollection = path.match(/^\/api\/v2\/organizations\/([^/]+)\/skills$/);
+    if (skillsCollection && skillsCollection[1] === "default" && request.method === "GET") {
+      const skills = db.query("SELECT slug,title,summary,instructions,tools_json AS toolsJson,owner_id AS ownerId,bot_ids_json AS botIdsJson,usable_on_your_bots AS usable,files_json AS filesJson FROM local_skills ORDER BY title COLLATE NOCASE,slug")
+        .all() as { slug:string;title:string;summary:string;instructions:string;toolsJson:string;ownerId:string|null;botIdsJson:string;usable:number;filesJson:string }[];
+      return respond({ skills: skills.map((row) => ({ slug:row.slug,title:row.title,summary:row.summary,instructions:row.instructions,tools:JSON.parse(row.toolsJson),ownerId:row.ownerId,botIds:JSON.parse(row.botIdsJson),usableOnYourBots:row.usable===1,files:JSON.parse(row.filesJson),importedFrom:null })), nextCursor:null });
+    }
+    const skillDetail = path.match(/^\/api\/v2\/organizations\/([^/]+)\/skills\/([^/]+)$/);
+    if (skillDetail && skillDetail[1] === "default") {
+      const slug = decodeURIComponent(skillDetail[2]);
+      const readSkill = () => db.query("SELECT slug,title,summary,instructions,tools_json AS toolsJson,owner_id AS ownerId,bot_ids_json AS botIdsJson,usable_on_your_bots AS usable,files_json AS filesJson FROM local_skills WHERE slug=?").get(slug) as { slug:string;title:string;summary:string;instructions:string;toolsJson:string;ownerId:string|null;botIdsJson:string;usable:number;filesJson:string } | null;
+      if (request.method === "GET") {
+        const row = readSkill();
+        if (!row) return respond({ error:"Skill not found.",code:"SKILL_NOT_FOUND" },404);
+        return respond({ skill: { slug:row.slug,title:row.title,summary:row.summary,instructions:row.instructions,tools:JSON.parse(row.toolsJson),ownerId:row.ownerId,botIds:JSON.parse(row.botIdsJson),usableOnYourBots:row.usable===1,files:JSON.parse(row.filesJson),importedFrom:null } });
+      }
+      if (request.method === "PUT" || request.method === "PATCH") {
+        const body = await request.json().catch(() => null) as Record<string,unknown>|null;
+        if (!body || typeof body !== "object") return respond({ error:"A skill body is required." },400);
+        const current = readSkill();
+        const title = body.title ?? current?.title;
+        const summary = body.summary ?? current?.summary ?? "";
+        const instructions = body.instructions ?? current?.instructions;
+        let tools = current ? JSON.parse(current.toolsJson) as string[] : [];
+        if (request.method === "PUT") tools = Array.isArray(body.tools) ? body.tools as string[] : [];
+        else {
+          const add = Array.isArray(body.addTools) ? body.addTools : [];
+          const remove = new Set(Array.isArray(body.removeTools) ? body.removeTools : []);
+          tools = [...new Set([...tools.filter((tool) => !remove.has(tool)), ...add])];
+        }
+        if (typeof title !== "string" || !title.trim() || typeof instructions !== "string" || !instructions.trim() || typeof summary !== "string" || !Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !tool.trim()))
+          return respond({ error:"Skill title, instructions and a valid tools array are required.",code:"INVALID_SKILL" },400);
+        if (!/^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/.test(slug)) return respond({ error:"Skill slug must be 2–40 lowercase letters, digits or hyphens." },400);
+        const now = new Date().toISOString();
+        db.query("INSERT INTO local_skills(slug,title,summary,instructions,tools_json,owner_id,bot_ids_json,usable_on_your_bots,files_json,created_at,updated_at) VALUES(?,?,?,?,?,'local-user','[]',1,'[]',?,?) ON CONFLICT(slug) DO UPDATE SET title=excluded.title,summary=excluded.summary,instructions=excluded.instructions,tools_json=excluded.tools_json,updated_at=excluded.updated_at")
+          .run(slug,title.trim(),summary.trim(),instructions.trim(),JSON.stringify(tools),now,now);
+        const row = readSkill()!;
+        return respond({ slug:row.slug,title:row.title,summary:row.summary,instructions:row.instructions,tools:JSON.parse(row.toolsJson),ownerId:row.ownerId,botIds:JSON.parse(row.botIdsJson),usableOnYourBots:true,files:[],importedFrom:null });
+      }
+      if (request.method === "DELETE") {
+        const deleted = db.query("DELETE FROM local_skills WHERE slug=?").run(slug);
+        return deleted.changes ? new Response(null,{status:204,headers: cors}) : respond({error:"Skill not found.",code:"SKILL_NOT_FOUND"},404);
+      }
+    }
+
+    // Versioned local artifacts: typed content is JSON and every save creates an immutable version.
+    const artifactsCollection = path.match(/^\/api\/v2\/organizations\/([^/]+)\/artifacts$/);
+    if (artifactsCollection && artifactsCollection[1] === "default") {
+      if (request.method === "GET") {
+        const search = (url.searchParams.get("search") ?? "").trim().toLowerCase();
+        const view = url.searchParams.get("view") ?? "all";
+        const rows = db.query("SELECT * FROM local_artifacts WHERE (?='' OR lower(title) LIKE ?) AND (?!='pinned' OR pinned=1) ORDER BY updated_at DESC LIMIT 200")
+          .all(search, "%" + search + "%", view) as LocalArtifactRow[];
+        return respond({ artifacts:rows.map(artifactSummary),nextCursor:null });
+      }
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => null) as {title?:unknown;kind?:unknown;content?:unknown;note?:unknown;source?:unknown}|null;
+        const kinds = ["document","slides","dashboard","sheet","diagram","page"];
+        if (!body || typeof body.title !== "string" || !body.title.trim() || body.title.length>200 || typeof body.kind!=="string" || !kinds.includes(body.kind) || !body.content || typeof body.content!=="object" || Array.isArray(body.content))
+          return respond({error:"A valid artifact title, kind and content object are required.",code:"INVALID_ARTIFACT"},400);
+        const contentJson = JSON.stringify(body.content);
+        const bytes = new TextEncoder().encode(contentJson).byteLength;
+        if (bytes>8*1024*1024) return respond({error:"Artifact content exceeds 8 MiB."},413);
+        const id=crypto.randomUUID(),now=new Date().toISOString();
+        const source = body.source && typeof body.source==="object" ? body.source as Record<string,unknown> : null;
+        if (source?.conversationId && !getLocalConversation(db,String(source.conversationId))) return respond({error:"Source conversation not found."},404);
+        db.query("INSERT INTO local_artifacts(id,title,kind,owner_id,pinned,visibility,source_json,current_version,created_at,updated_at) VALUES(?,?,?,'local-user',0,'private',?,1,?,?)")
+          .run(id,body.title.trim(),body.kind,source?JSON.stringify({conversationId:source.conversationId,turnId:source.turnId??null}):null,now,now);
+        const author={kind:"person",id:"local-user",name:"Local User"};
+        db.query("INSERT INTO local_artifact_versions(artifact_id,number,content_json,note,author_json,restored_from,created_at,bytes) VALUES(?,1,?,?,?,NULL,?,?)")
+          .run(id,contentJson,typeof body.note==="string"?body.note.slice(0,500):null,JSON.stringify(author),now,bytes);
+        const row=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow;
+        const version=artifactVersion(db,id,1,1)!;
+        return new Response(JSON.stringify({artifact:{...artifactSummary(row),currentVersion:1,contentUrl:null},version}),{status:201,headers:{"Content-Type":"application/json","Cache-Control":"no-store","ETag":'"1"',...cors}});
+      }
+    }
+    const artifactContent = path.match(/^\/api\/v2\/organizations\/([^/]+)\/artifacts\/([^/]+)\/content$/);
+    if (artifactContent && artifactContent[1] === "default") {
+      const id=decodeURIComponent(artifactContent[2]);
+      const row=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow|null;
+      if (!row) return respond({error:"Artifact not found."},404);
+      const contentRow=db.query("SELECT content_json AS contentJson FROM local_artifact_versions WHERE artifact_id=? AND number=?").get(id,row.current_version) as {contentJson:string}|null;
+      if (request.method==="GET") return respond({artifactId:id,kind:row.kind,version:artifactVersion(db,id,row.current_version,row.current_version),content:contentRow?JSON.parse(contentRow.contentJson):{},contentUrl:null});
+      if (request.method==="PUT") {
+        const ifMatch=request.headers.get("if-match");
+        if (!ifMatch || !/^"[1-9][0-9]{0,6}"$/.test(ifMatch)) return respond({error:"If-Match must contain the current version ETag.",code:"PRECONDITION_REQUIRED"},428);
+        if (Number(ifMatch.slice(1,-1))!==row.current_version) return respond({error:"Artifact changed since it was read.",code:"ARTIFACT_VERSION_CONFLICT",currentVersion:row.current_version},412);
+        const body=await request.json().catch(()=>null) as {content?:unknown;note?:unknown}|null;
+        if (!body?.content || typeof body.content!=="object" || Array.isArray(body.content)) return respond({error:"A content object is required."},400);
+        const contentJson=JSON.stringify(body.content),bytes=new TextEncoder().encode(contentJson).byteLength;
+        if(bytes>8*1024*1024)return respond({error:"Artifact content exceeds 8 MiB."},413);
+        const number=row.current_version+1,now=new Date().toISOString();
+        const author={kind:"person",id:"local-user",name:"Local User"};
+        db.query("INSERT INTO local_artifact_versions(artifact_id,number,content_json,note,author_json,restored_from,created_at,bytes) VALUES(?,?,?,?,?,NULL,?,?)")
+          .run(id,number,contentJson,typeof body.note==="string"?body.note.slice(0,500):null,JSON.stringify(author),now,bytes);
+        db.query("UPDATE local_artifacts SET current_version=?,updated_at=? WHERE id=? AND current_version=?").run(number,now,id,row.current_version);
+        const updated=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow;
+        return new Response(JSON.stringify({artifact:{...artifactSummary(updated),currentVersion:number,contentUrl:null},version:artifactVersion(db,id,number,number)}),{headers:{"Content-Type":"application/json","Cache-Control":"no-store","ETag":'"'+number+'"',...cors}});
+      }
+    }
+    const artifactVersions = path.match(/^\/api\/v2\/organizations\/([^/]+)\/artifacts\/([^/]+)\/versions(?:\/([0-9]+))?$/);
+    if (artifactVersions && artifactVersions[1] === "default") {
+      const id=decodeURIComponent(artifactVersions[2]),row=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow|null;
+      if(!row)return respond({error:"Artifact not found."},404);
+      if(request.method==="GET" && artifactVersions[3]){
+        const number=Number(artifactVersions[3]),version=artifactVersion(db,id,number,row.current_version);
+        const content=db.query("SELECT content_json AS contentJson FROM local_artifact_versions WHERE artifact_id=? AND number=?").get(id,number) as {contentJson:string}|null;
+        return version&&content?respond({artifactId:id,kind:row.kind,version,content:JSON.parse(content.contentJson),contentUrl:null}):respond({error:"Artifact version not found."},404);
+      }
+      if(request.method==="GET") {
+        const versions=db.query("SELECT number FROM local_artifact_versions WHERE artifact_id=? ORDER BY number DESC").all(id) as {number:number}[];
+        return respond({versions:versions.map((v)=>artifactVersion(db,id,v.number,row.current_version)),nextCursor:null});
+      }
+    }
+    const artifactDetail = path.match(/^\/api\/v2\/organizations\/([^/]+)\/artifacts\/([^/]+)$/);
+    if (artifactDetail && artifactDetail[1] === "default") {
+      const id=decodeURIComponent(artifactDetail[2]);
+      const row=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow|null;
+      if(!row)return respond({error:"Artifact not found."},404);
+      if(request.method==="GET")return respond({artifact:{...artifactSummary(row),currentVersion:row.current_version,contentUrl:null}});
+      if(request.method==="PATCH"){
+        const body=await request.json().catch(()=>null) as {title?:unknown;pinned?:unknown}|null;
+        if(!body || (body.title===undefined && body.pinned===undefined) || body.title!==undefined && (typeof body.title!=="string" || !body.title.trim()) || body.pinned!==undefined && typeof body.pinned!=="boolean")return respond({error:"Provide a valid title or pinned value."},400);
+        db.query("UPDATE local_artifacts SET title=COALESCE(?,title),pinned=COALESCE(?,pinned),updated_at=? WHERE id=?")
+          .run(typeof body.title==="string"?body.title.trim():null,typeof body.pinned==="boolean"?(body.pinned?1:0):null,new Date().toISOString(),id);
+        const updated=db.query("SELECT * FROM local_artifacts WHERE id=?").get(id) as LocalArtifactRow;
+        return respond({artifact:{...artifactSummary(updated),currentVersion:updated.current_version,contentUrl:null}});
+      }
+      if(request.method==="DELETE"){db.query("DELETE FROM local_artifacts WHERE id=?").run(id);return new Response(null,{status:204,headers:cors});}
+    }
+
+    // Conversation attachments are stored as SQLite blobs; no filesystem paths are exposed.
+    const conversationAttachment = path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations\/([^/]+)\/attachments$/);
+    if(conversationAttachment && conversationAttachment[1]==="default" && request.method==="POST"){
+      const conversationId=decodeURIComponent(conversationAttachment[2]);
+      if(!getLocalConversation(db,conversationId))return respond({error:"Conversation not found."},404);
+      const form=await request.formData().catch(()=>null);
+      const file=form?.get("file");
+      if(!(file instanceof File))return respond({error:"Multipart form field 'file' is required."},400);
+      if(file.size<1 || file.size>8*1024*1024)return respond({error:"Attachment must be between 1 byte and 8 MiB."},413);
+      const uploadGroup=String(form?.get("uploadGroup")??"").slice(0,200);
+      const count=db.query("SELECT COUNT(*) AS count FROM local_attachments WHERE conversation_id=? AND upload_group=?").get(conversationId,uploadGroup) as {count:number};
+      if(count.count>=8)return respond({error:"At most 8 files may be attached to one upload group."},413);
+      const id=crypto.randomUUID(),now=new Date().toISOString(),content=new Uint8Array(await file.arrayBuffer());
+      const mimeType=file.type||"application/octet-stream";
+      db.query("INSERT INTO local_attachments(id,conversation_id,upload_group,name,mime_type,size_bytes,content,created_at) VALUES(?,?,?,?,?,?,?,?)")
+        .run(id,conversationId,uploadGroup,file.name.slice(0,1024),mimeType,file.size,content,now);
+      return respond({attachment:{id,name:file.name.slice(0,1024),mimeType,sizeBytes:file.size}},201);
+    }
+    const attachmentDetail=path.match(/^\/api\/v2\/organizations\/([^/]+)\/attachments\/([^/]+)$/);
+    if(attachmentDetail && attachmentDetail[1]==="default"){
+      const id=decodeURIComponent(attachmentDetail[2]);
+      const row=db.query("SELECT name,mime_type AS mimeType,size_bytes AS sizeBytes,content FROM local_attachments WHERE id=?").get(id) as {name:string;mimeType:string;sizeBytes:number;content:Uint8Array}|null;
+      if(!row)return respond({error:"Attachment not found."},404);
+      if(request.method==="GET")return new Response(row.content,{headers:{"Content-Type":row.mimeType,"Content-Length":String(row.sizeBytes),"Content-Disposition":'attachment; filename="'+row.name.replace(/["\\\\\r\n]/g,"_")+'"',"Cache-Control":"no-store",...cors}});
+      if(request.method==="DELETE"){db.query("DELETE FROM local_attachments WHERE id=?").run(id);return new Response(null,{status:204,headers:cors});}
+    }
+    const conversationFiles=path.match(/^\/api\/v2\/organizations\/([^/]+)\/conversations\/([^/]+)\/files$/);
+    if(conversationFiles && conversationFiles[1]==="default" && request.method==="GET"){
+      const conversationId=decodeURIComponent(conversationFiles[2]);
+      const files=db.query("SELECT id,name,mime_type AS mimeType,size_bytes AS sizeBytes FROM local_attachments WHERE conversation_id=? ORDER BY created_at").all(conversationId);
+      return respond({files,artifacts:[],links:[]});
+    }
+
     const memoryCollection = path.match(/^\/api\/local\/v1\/memories$/);
     if (memoryCollection && request.method === "GET") {
       const query = (url.searchParams.get("q") ?? "").trim();
