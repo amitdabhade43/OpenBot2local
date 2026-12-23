@@ -8,6 +8,7 @@ on:
       - "local-backend/**"
       - "app/src/lib/copilot/**"
       - "app/.env.local.example"
+      - "app/vite.config.ts"
       - "scripts/start-local-backend.ps1"
       - ".env.local.example"
       - "package.json"
@@ -46,5 +47,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Run local backend tests
         run: bun test local-backend/server.test.ts
+      - name: Typecheck local backend
+        run: bunx tsc --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --skipLibCheck --types bun local-backend/server.ts local-backend/copilotkit-runtime.ts
       - name: Typecheck existing app integration
         run: bun run --filter app typecheck
