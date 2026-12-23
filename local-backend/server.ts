@@ -229,13 +229,15 @@ function extractText(value: unknown): string {
   return "";
 }
 
-function findMemories(db: Database, input: string, limit = 5, threadId?: string, botIds: string[] = []) {
+function findMemories(db: Database, input: string, limit = 5, threadId?: string, botIds: string[] = [], conversationId?: string) {
   const terms = [...new Set(input.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [])].slice(0, 12);
   if (!terms.length) return [] as { content: string; id?: string; title?: string | null }[];
-  const scopeSql = threadId
-    ? "(scope IN ('default','global') OR thread_id=? OR bot_id IN (" + (botIds.length ? botIds.map(() => "?").join(",") : "NULL") + "))"
-    : "scope IN ('default','global')";
-  const scopeArgs = threadId ? [threadId, ...botIds] : [];
+  const scopeParts = ["scope IN ('default','global')"];
+  const scopeArgs: unknown[] = [];
+  if (threadId) { scopeParts.push("thread_id=?"); scopeArgs.push(threadId); }
+  if (botIds.length) { scopeParts.push("bot_id IN (" + botIds.map(() => "?").join(",") + ")"); scopeArgs.push(...botIds); }
+  if (conversationId) { scopeParts.push("conversation_id=?"); scopeArgs.push(conversationId); }
+  const scopeSql = "(" + scopeParts.join(" OR ") + ")";
   const match = terms.map((term) => '"' + term.replace(/"/g, '""') + '"').join(" OR ");
   try {
     return db.query(`SELECT m.id,m.content,m.title FROM memories_fts JOIN memories m ON m.id=memories_fts.id WHERE memories_fts MATCH ? AND m.archived=0 AND ${scopeSql} ORDER BY bm25(memories_fts),m.pinned DESC,m.updated_at DESC LIMIT ?`)
@@ -864,6 +866,8 @@ export function createLocalApi(
       if (threadId && !db.query("SELECT id FROM threads WHERE id=?").get(threadId)) return respond({ error: "Thread not found.", code: "THREAD_NOT_FOUND" }, 404);
       if (scope === "thread" && !threadId || scope === "bot" && !botId || scope === "conversation" && !conversationId)
         return respond({ error: "The selected memory scope requires its matching threadId, botId or conversationId.", code: "INVALID_MEMORY_SCOPE" }, 400);
+      if (botId && !localBots(db).some((bot) => bot.id === botId)) return respond({ error: "Bot not found.", code: "BOT_NOT_FOUND" }, 404);
+      if (conversationId && !getLocalConversation(db, conversationId)) return respond({ error: "Conversation not found.", code: "CONVERSATION_NOT_FOUND" }, 404);
       const id = crypto.randomUUID(), now = new Date().toISOString();
       const title = typeof body?.title === "string" ? body.title.trim().slice(0,160) : null;
       const source = typeof body?.source === "string" ? body.source.slice(0,80) : "user";
@@ -905,7 +909,7 @@ export function createLocalApi(
       const body = await request.json().catch(() => null) as { query?: string; threadId?: string; botIds?: string[]; limit?: number } | null;
       if (!body || typeof body.query !== "string" || !body.query.trim()) return respond({ error: "A non-empty query is required.", code: "INVALID_MEMORY_QUERY" }, 400);
       const limit = Math.max(1, Math.min(50, Number(body.limit ?? 10) || 10));
-      return respond({ memories: findMemories(db, body.query, limit, body.threadId, body.botIds ?? []) });
+      return respond({ memories: findMemories(db, body.query, limit, body.threadId, body.botIds ?? [], body.conversationId) });
     }
 
     const toolCatalog = [
@@ -1107,7 +1111,7 @@ export function createLocalApi(
         .run(userMessageId, threadId, runId, "user", userText, now);
       db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(now, threadId);
 
-      const conversation = db.query("SELECT bot_ids AS botIds FROM local_conversations WHERE thread_id=?").get(threadId) as { botIds: string } | null;
+      const conversation = db.query("SELECT id AS conversationId,bot_ids AS botIds FROM local_conversations WHERE thread_id=?").get(threadId) as { conversationId: string; botIds: string } | null;
       const selectedBotIds = conversation ? JSON.parse(conversation.botIds) as string[] : ["personal-assistant"];
       const availableBots = localBots(db);
       const selectedBots = selectedBotIds.map((id) => availableBots.find((bot) => bot.id === id));
@@ -1117,7 +1121,7 @@ export function createLocalApi(
       }
       const history = db.query("SELECT role,content FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT 20")
         .all(threadId).reverse() as ChatMessage[];
-      const memories = findMemories(db, userText, 5, threadId, selectedBotIds);
+      const memories = findMemories(db, userText, 5, threadId, selectedBotIds, conversation?.conversationId);
       const sharedContext = [
         "This is a local multi-Bot conversation. Bots take turns in the stored order.",
         "Answer helpfully and accurately. State uncertainty. Never claim an action was performed unless an actual tool result confirms it.",
