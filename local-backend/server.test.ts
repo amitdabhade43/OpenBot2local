@@ -769,7 +769,7 @@ describe("OpenBot local backend", () => {
   it("continues a durable model run after the original SSE viewer disconnects", async () => {
     const fetcher: typeof fetch = async () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
-      return new Response('data: {"choices":[{"delta":{"content":"Still running"}}]}\\n\\ndata: [DONE]\\n\\n', { headers: { "Content-Type": "text/event-stream" } });
+      return new Response('data: {"choices":[{"delta":{"content":"Still running"}}]}\n\ndata: [DONE]\n\n', { headers: { "Content-Type": "text/event-stream" } });
     };
     const { handler, db } = setup(fetcher);
     const thread = await handler(new Request("http://localhost/api/local/v1/threads", { method: "POST" }));
