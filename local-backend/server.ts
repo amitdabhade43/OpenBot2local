@@ -149,10 +149,13 @@ export function createLocalApi(
     const path = url.pathname;
     const corsOrigin = request.headers.get("origin") ?? "";
     const allowedOrigins = new Set(["http://localhost:3010", "http://127.0.0.1:3010"]);
+    const requestedHeaders = request.headers.get("access-control-request-headers");
     const cors = corsOrigin && allowedOrigins.has(corsOrigin) ? {
       "Access-Control-Allow-Origin": corsOrigin,
-      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+      "Access-Control-Allow-Headers": requestedHeaders || "Content-Type, Authorization",
+      "Access-Control-Max-Age": "600",
       "Vary": "Origin",
     } : {};
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
